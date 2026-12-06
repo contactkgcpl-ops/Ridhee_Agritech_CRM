@@ -1,6 +1,7 @@
 import { prisma } from '../../config/db';
 import { generateDocumentNumber } from '../../services/documentSequence.service';
 import { InventorySyncService } from '../../services/inventorySync.service';
+import { normalizeQuantityUnit } from '../../utils/unitConversion';
 
 export class PurchaseService {
   // ==========================================
@@ -902,66 +903,160 @@ export class PurchaseService {
   }
 
   // ==========================================
-  // 5. STOCK SHORTAGE & LOW-STOCK ALERTS
+  // 5. ORDER MRP, STOCK SHORTAGE & PURCHASE REQUIREMENTS
   // ==========================================
-  static async getStockShortageAlerts(companyId: string) {
-    // 1. Fetch all items
-    const items = await prisma.item.findMany({
-      where: { companyId, isActive: true },
-      include: {
-        batches: { where: { isDepleted: false } },
-        category: true
-      }
-    });
+  static async getOrderMaterialRequirements(companyId: string) {
+    const activeStatuses = [
+      'NEW',
+      'PENDING_APPROVAL',
+      'CONFIRMED',
+      'APPROVED',
+      'IN_PROGRESS',
+      'PARTIALLY_DISPATCHED',
+      'PARTIALLY_COMPLETED',
+      'PROCESSING',
+      'PENDING_DISPATCH',
+      'READY_FOR_DELIVERY'
+    ];
 
-    // 2. Fetch unfulfilled sales orders to calculate reservations
-    const salesOrderItems = await prisma.salesOrderItem.findMany({
-      where: {
-        salesOrder: {
-          companyId,
-          status: { in: ['CONFIRMED', 'PROCESSING', 'PENDING_DISPATCH', 'READY_FOR_DELIVERY'] }
+    const [openOrders, products, initialItems, pendingPOItems, vendorProducts] = await Promise.all([
+      prisma.salesOrder.findMany({
+        where: { companyId, status: { in: activeStatuses } },
+        include: {
+          customer: { select: { id: true, name: true } },
+          items: {
+            include: {
+              product: true,
+              item: true
+            }
+          }
+        },
+        orderBy: { orderDate: 'asc' }
+      }),
+      prisma.product.findMany({
+        where: { companyId },
+        include: {
+          recipes: {
+            include: {
+              items: {
+                include: { rawMaterial: true }
+              }
+            },
+            orderBy: { recipeVersion: 'desc' }
+          }
         }
-      },
-      select: {
-        itemId: true,
-        productId: true,
-        quantity: true,
-        dispatchedQuantity: true,
-        salesOrder: { select: { orderNumber: true } }
-      }
-    });
-
-    // Calculate reservation map
-    const reservedMap: { [id: string]: { reservedQty: number; orders: string[] } } = {};
-    salesOrderItems.forEach(soi => {
-      const key = (soi.itemId || soi.productId) as string;
-      if (!key) return;
-      if (!reservedMap[key]) reservedMap[key] = { reservedQty: 0, orders: [] };
-      const pending = Math.max(0, Number(soi.quantity) - Number(soi.dispatchedQuantity || 0));
-      reservedMap[key].reservedQty += pending;
-      if (soi.salesOrder?.orderNumber && !reservedMap[key].orders.includes(soi.salesOrder.orderNumber)) {
-        reservedMap[key].orders.push(soi.salesOrder.orderNumber);
-      }
-    });
-
-    // 3. Fetch pending purchase orders for pipeline incoming visibility
-    const pendingPOItems = await prisma.purchaseOrderItem.findMany({
-      where: {
-        po: {
-          companyId,
-          status: { in: ['APPROVED', 'SENT_TO_VENDOR', 'PARTIALLY_RECEIVED'] }
+      }),
+      prisma.item.findMany({
+        where: { companyId, isActive: true },
+        include: {
+          batches: { where: { isDepleted: false } },
+          category: true
         }
-      },
-      select: {
-        itemId: true,
-        quantity: true,
-        receivedQuantity: true,
-        po: { select: { poNumber: true, deliveryDate: true, supplier: { select: { name: true } } } }
-      }
-    });
+      }),
+      prisma.purchaseOrderItem.findMany({
+        where: {
+          po: {
+            companyId,
+            status: { in: ['APPROVED', 'SENT_TO_VENDOR', 'PARTIALLY_RECEIVED'] }
+          }
+        },
+        select: {
+          itemId: true,
+          quantity: true,
+          receivedQuantity: true,
+          po: { select: { poNumber: true, deliveryDate: true, supplier: { select: { name: true } } } }
+        }
+      }),
+      prisma.vendorProduct.findMany({
+        where: { companyId, status: 'ACTIVE' },
+        include: { Supplier: { select: { id: true, name: true, phone: true } } }
+      })
+    ]);
 
-    const incomingMap: { [id: string]: { incomingQty: number; poNumbers: string[] } } = {};
-    pendingPOItems.forEach(poi => {
+    const productById = new Map(products.map((p) => [p.id, p]));
+    let syncedNewItem = false;
+
+    // Ensure every raw material referenced in recipes of open order products has an Inventory Item
+    for (const order of openOrders) {
+      for (const soi of order.items) {
+        if (!soi.itemId && (soi.productId || soi.productNameSnapshot)) {
+          const synced = await InventorySyncService.ensureItemForProduct(prisma, companyId, {
+            productId: soi.productId,
+            productCode: soi.productCodeSnapshot || soi.product?.productCode,
+            productName: soi.productNameSnapshot || soi.product?.productName,
+            unit: soi.unit,
+            sellingPrice: Number(soi.unitRate || 0)
+          });
+          if (synced) syncedNewItem = true;
+        }
+        const prod = soi.productId ? productById.get(soi.productId) : undefined;
+        const recipe = prod?.recipes?.find((r) => r.status === 'ACTIVE') || prod?.recipes?.find((r) => r.items.length > 0);
+        if (recipe) {
+          for (const ri of recipe.items) {
+            if (ri.rawMaterial) {
+              const existed = initialItems.some(
+                (it) =>
+                  it.itemCode.toUpperCase().trim() === ri.rawMaterial.materialCode.toUpperCase().trim() ||
+                  it.name.toLowerCase().trim() === ri.rawMaterial.name.toLowerCase().trim()
+              );
+              if (!existed) {
+                await InventorySyncService.ensureItemForRawMaterial(prisma, companyId, {
+                  rawMaterialId: ri.rawMaterial.id,
+                  materialCode: ri.rawMaterial.materialCode,
+                  name: ri.rawMaterial.name,
+                  unit: ri.rawMaterial.unit,
+                  standardCost: Number(ri.rawMaterial.standardCost || 0),
+                  category: ri.rawMaterial.category
+                });
+                syncedNewItem = true;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const items = syncedNewItem
+      ? await prisma.item.findMany({
+          where: { companyId, isActive: true },
+          include: {
+            batches: { where: { isDepleted: false } },
+            category: true
+          }
+        })
+      : initialItems;
+
+    const itemById = new Map(items.map((it) => [it.id, it]));
+    const findItemForProductLine = (soi: any) => {
+      if (soi.itemId && itemById.has(soi.itemId)) return itemById.get(soi.itemId);
+      const code = (soi.productCodeSnapshot || soi.product?.productCode || '').toUpperCase().trim();
+      const name = (soi.productNameSnapshot || soi.product?.productName || '').toLowerCase().trim();
+      return items.find(
+        (it) =>
+          (code && it.itemCode.toUpperCase().trim() === code) ||
+          (name && it.name.toLowerCase().trim() === name)
+      );
+    };
+    const findItemForRawMaterial = (rm: any) => {
+      const code = (rm.materialCode || '').toUpperCase().trim();
+      const name = (rm.name || '').toLowerCase().trim();
+      return items.find(
+        (it) =>
+          (code && it.itemCode.toUpperCase().trim() === code) ||
+          (name && it.name.toLowerCase().trim() === name)
+      );
+    };
+
+    const physicalStockMap = new Map<string, number>();
+    const remainingReadyStock = new Map<string, number>();
+    for (const it of items) {
+      const stock = it.batches.reduce((sum, b) => sum + Number(b.quantity || 0), 0);
+      physicalStockMap.set(it.id, stock);
+      remainingReadyStock.set(it.id, stock);
+    }
+
+    const incomingMap: Record<string, { incomingQty: number; poNumbers: string[] }> = {};
+    pendingPOItems.forEach((poi) => {
       if (!poi.itemId) return;
       if (!incomingMap[poi.itemId]) incomingMap[poi.itemId] = { incomingQty: 0, poNumbers: [] };
       const pendingIncoming = Math.max(0, Number(poi.quantity) - Number(poi.receivedQuantity || 0));
@@ -971,67 +1066,285 @@ export class PurchaseService {
       }
     });
 
-    // 4. Fetch vendor mappings for price comparison
-    const vendorProducts = await prisma.vendorProduct.findMany({
-      where: { companyId, status: 'ACTIVE' },
-      include: { Supplier: { select: { id: true, name: true, phone: true } } }
-    });
+    interface OrderDemandBreakdown {
+      orderId: string;
+      orderNumber: string;
+      customerName: string;
+      productName: string;
+      productShortfallQty: number;
+      productUnit: string;
+      requiredQty: number;
+    }
 
-    // 5. Evaluate shortage rules
-    const shortageAlerts = [];
-    for (const it of items) {
-      const physicalStock = it.batches.reduce((sum, b) => sum + Number(b.quantity || 0), 0);
-      const resInfo = reservedMap[it.id] || { reservedQty: 0, orders: [] };
-      const reservedStock = resInfo.reservedQty;
-      const availableStock = Math.max(0, physicalStock - reservedStock);
+    const demandMap = new Map<
+      string,
+      {
+        orderRequiredQty: number;
+        orders: string[];
+        breakdown: OrderDemandBreakdown[];
+      }
+    >();
 
-      const reorderLevel = Number(it.reorderPoint || it.minStockLevel || 10);
-      const incomingInfo = incomingMap[it.id] || { incomingQty: 0, poNumbers: [] };
+    const addDemand = (itemId: string, qty: number, info: OrderDemandBreakdown) => {
+      if (qty <= 0) return;
+      const entry = demandMap.get(itemId) || { orderRequiredQty: 0, orders: [], breakdown: [] };
+      entry.orderRequiredQty = Math.round((entry.orderRequiredQty + qty) * 10000) / 10000;
+      if (!entry.orders.includes(info.orderNumber)) {
+        entry.orders.push(info.orderNumber);
+      }
+      entry.breakdown.push(info);
+      demandMap.set(itemId, entry);
+    };
 
-      // Shortage logic: available stock < reserved stock demand, or available stock <= reorderLevel
-      const isShortage = availableStock < reservedStock || availableStock <= reorderLevel;
-      if (isShortage) {
-        const shortageQuantity = Math.max(0, (reservedStock + reorderLevel) - physicalStock);
-        const suggestedPurchaseQty = Math.max(shortageQuantity, reorderLevel * 2);
+    const orderShortfalls: Array<any> = [];
 
-        // Find suggested vendors
-        const mappedVendors = vendorProducts
-          .filter(vp => vp.itemId === it.id)
-          .map(vp => ({
-            vendorId: vp.supplierId,
-            vendorName: vp.Supplier?.name || 'Vendor',
-            vendorPhone: vp.Supplier?.phone,
-            price: Number(vp.purchasePrice),
-            unit: vp.purchaseUnit,
-            leadTimeDays: vp.leadTimeDays,
-            minOrderQty: Number(vp.minOrderQty)
-          }))
-          .sort((a, b) => a.price - b.price);
+    for (const order of openOrders) {
+      for (const soi of order.items) {
+        const orderedQty = Number(soi.quantity || 0);
+        const dispatchedQty = Number(soi.dispatchedQuantity || 0);
+        const pendingQty = Math.max(0, orderedQty - dispatchedQty);
+        if (pendingQty <= 0) continue;
 
-        shortageAlerts.push({
-          itemId: it.id,
-          itemName: it.name,
-          itemCode: it.itemCode,
-          category: it.category?.name || 'Raw Material',
-          unit: it.unit,
-          physicalStock,
-          reservedStock,
-          availableStock,
-          reorderLevel,
-          shortageQuantity,
-          suggestedPurchaseQty,
-          demandingOrders: resInfo.orders,
-          incomingQuantity: incomingInfo.incomingQty,
-          pendingPOs: incomingInfo.poNumbers,
-          suggestedVendors: mappedVendors,
-          alertMessage: shortageQuantity > 0
-            ? `Insufficient Stock: ${shortageQuantity} ${it.unit} shortage against active demand/reorder threshold.`
-            : `Low Stock Alert: Available ${availableStock} ${it.unit} is at or below reorder level (${reorderLevel} ${it.unit}).`
+        const finishedItem = findItemForProductLine(soi);
+        const prod = soi.productId ? productById.get(soi.productId) : undefined;
+        const prodName = soi.productNameSnapshot || prod?.productName || finishedItem?.name || 'Product';
+        const prodCode = soi.productCodeSnapshot || prod?.productCode || finishedItem?.itemCode || '';
+        const prodUnit = (soi.unit || prod?.baseUnit || finishedItem?.unit || 'KG').toUpperCase();
+
+        const availReady = finishedItem ? remainingReadyStock.get(finishedItem.id) || 0 : 0;
+        const readyStockUsed = Math.min(availReady, pendingQty);
+        if (finishedItem) {
+          remainingReadyStock.set(finishedItem.id, Math.max(0, availReady - readyStockUsed));
+        }
+
+        const shortfallQty = Math.max(0, Math.round((pendingQty - readyStockUsed) * 10000) / 10000);
+        if (shortfallQty <= 0) continue;
+
+        const activeRecipe =
+          prod?.recipes?.find((r) => r.status === 'ACTIVE') ||
+          prod?.recipes?.find((r) => r.items && r.items.length > 0);
+        const hasRecipe = Boolean(activeRecipe && activeRecipe.items.length > 0);
+        const ingredientsNeeded: Array<any> = [];
+
+        if (hasRecipe && activeRecipe) {
+          const baseQty = Number(activeRecipe.baseQuantity) || 1;
+          const multiplier = shortfallQty / baseQty;
+
+          for (const ri of activeRecipe.items) {
+            const rm = ri.rawMaterial;
+            if (!rm) continue;
+            const rawItem = findItemForRawMaterial(rm);
+            const targetUnit = (rawItem?.unit || rm.unit || 'KG').toUpperCase();
+            const perBaseInStockUnit = normalizeQuantityUnit(ri.quantity, ri.unit, targetUnit);
+            const requiredQty = Math.round(perBaseInStockUnit * multiplier * 10000) / 10000;
+            const currentStock = rawItem ? physicalStockMap.get(rawItem.id) || 0 : 0;
+
+            if (rawItem) {
+              addDemand(rawItem.id, requiredQty, {
+                orderId: order.id,
+                orderNumber: order.orderNumber,
+                customerName: order.customer?.name || 'Customer',
+                productName: prodName,
+                productShortfallQty: shortfallQty,
+                productUnit: prodUnit,
+                requiredQty
+              });
+            }
+
+            ingredientsNeeded.push({
+              rawMaterialId: rm.id,
+              itemId: rawItem?.id || null,
+              name: rm.name,
+              code: rm.materialCode,
+              unit: targetUnit,
+              requiredQty,
+              inStock: currentStock
+            });
+          }
+        } else if (finishedItem) {
+          addDemand(finishedItem.id, shortfallQty, {
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            customerName: order.customer?.name || 'Customer',
+            productName: prodName,
+            productShortfallQty: shortfallQty,
+            productUnit: prodUnit,
+            requiredQty: shortfallQty
+          });
+        }
+
+        orderShortfalls.push({
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          orderDate: order.orderDate,
+          deliveryDate: order.deliveryDate,
+          status: order.status,
+          customerName: order.customer?.name || 'Customer',
+          productId: soi.productId,
+          productName: prodName,
+          productCode: prodCode,
+          unit: prodUnit,
+          orderedQty,
+          dispatchedQty,
+          pendingQty,
+          readyStockUsed,
+          shortfallQty,
+          hasRecipe,
+          ingredientsNeeded
         });
       }
     }
 
-    return shortageAlerts;
+    const purchaseRequirements: Array<any> = [];
+    const lowStockAlertsOnly: Array<any> = [];
+
+    for (const it of items) {
+      const physicalStock = physicalStockMap.get(it.id) || 0;
+      const demand = demandMap.get(it.id);
+      const orderRequiredQty = demand?.orderRequiredQty || 0;
+      const incomingInfo = incomingMap[it.id] || { incomingQty: 0, poNumbers: [] };
+      const reorderLevel = Number(it.reorderPoint || it.minStockLevel || 0);
+
+      const orderShortageQty = Math.max(0, Math.round((orderRequiredQty - physicalStock) * 10000) / 10000);
+      const netToPurchaseQty = Math.max(
+        0,
+        Math.round((orderRequiredQty - physicalStock - incomingInfo.incomingQty) * 10000) / 10000
+      );
+
+      const mappedVendors = vendorProducts
+        .filter((vp) => vp.itemId === it.id)
+        .map((vp) => ({
+          vendorId: vp.supplierId,
+          vendorName: vp.Supplier?.name || 'Vendor',
+          vendorPhone: vp.Supplier?.phone,
+          price: Number(vp.purchasePrice),
+          unit: vp.purchaseUnit,
+          leadTimeDays: vp.leadTimeDays,
+          minOrderQty: Number(vp.minOrderQty)
+        }))
+        .sort((a, b) => a.price - b.price);
+
+      const availableAfterOrders = Math.max(0, Math.round((physicalStock - orderRequiredQty) * 10000) / 10000);
+
+      if (orderRequiredQty > 0) {
+        const entry = {
+          itemId: it.id,
+          itemName: it.name,
+          itemCode: it.itemCode,
+          itemType: it.itemType || 'RAW_MATERIAL',
+          category: it.category?.name || (it.itemType === 'FINISHED_GOODS' ? 'Finished Product' : 'Raw Material'),
+          unit: it.unit,
+          estimatedRate: Number(it.purchasePrice || it.standardCost || 0),
+          physicalStock,
+          reservedStock: orderRequiredQty,
+          availableStock: availableAfterOrders,
+          orderRequiredQty,
+          shortageQuantity: orderShortageQty,
+          netToPurchaseQty,
+          suggestedPurchaseQty: netToPurchaseQty > 0 ? netToPurchaseQty : orderShortageQty,
+          reorderLevel,
+          demandingOrders: demand?.orders || [],
+          orderBreakdown: demand?.breakdown || [],
+          incomingQuantity: incomingInfo.incomingQty,
+          pendingPOs: incomingInfo.poNumbers,
+          suggestedVendors: mappedVendors,
+          reasonType: 'ORDER_SHORTAGE',
+          alertMessage:
+            orderShortageQty > 0
+              ? `Short by ${orderShortageQty} ${it.unit} for active orders (Need ${orderRequiredQty} ${it.unit}, In Stock ${physicalStock} ${it.unit}).`
+              : `Covered by current stock (${physicalStock} ${it.unit} in stock vs ${orderRequiredQty} ${it.unit} needed).`
+        };
+        purchaseRequirements.push(entry);
+      } else if (reorderLevel > 0 && physicalStock <= reorderLevel) {
+        const thresholdShort = Math.max(0, reorderLevel - physicalStock);
+        lowStockAlertsOnly.push({
+          itemId: it.id,
+          itemName: it.name,
+          itemCode: it.itemCode,
+          itemType: it.itemType || 'RAW_MATERIAL',
+          category: it.category?.name || 'Raw Material',
+          unit: it.unit,
+          estimatedRate: Number(it.purchasePrice || it.standardCost || 0),
+          physicalStock,
+          reservedStock: 0,
+          availableStock: physicalStock,
+          orderRequiredQty: 0,
+          shortageQuantity: thresholdShort,
+          netToPurchaseQty: Math.max(0, thresholdShort - incomingInfo.incomingQty),
+          suggestedPurchaseQty: Math.max(thresholdShort, reorderLevel),
+          reorderLevel,
+          demandingOrders: [],
+          orderBreakdown: [],
+          incomingQuantity: incomingInfo.incomingQty,
+          pendingPOs: incomingInfo.poNumbers,
+          suggestedVendors: mappedVendors,
+          reasonType: 'LOW_STOCK',
+          alertMessage: `Low Stock Alert: Available ${physicalStock} ${it.unit} is at or below reorder threshold (${reorderLevel} ${it.unit}).`
+        });
+      }
+    }
+
+    purchaseRequirements.sort((a, b) => b.shortageQuantity - a.shortageQuantity);
+
+    const shortItems = purchaseRequirements.filter((r) => r.shortageQuantity > 0);
+    return {
+      orderShortfalls,
+      purchaseRequirements,
+      lowStockItems: lowStockAlertsOnly,
+      summary: {
+        ordersWithShortageCount: new Set(orderShortfalls.map((o) => o.orderId)).size,
+        totalItemsRequiredCount: purchaseRequirements.length,
+        shortItemsCount: shortItems.length,
+        estimatedPurchaseCost: shortItems.reduce(
+          (sum, it) => sum + Number(it.shortageQuantity) * Number(it.estimatedRate || 0),
+          0
+        )
+      }
+    };
+  }
+
+  static async getStockShortageAlerts(companyId: string) {
+    const mrp = await this.getOrderMaterialRequirements(companyId);
+    // Return order shortage items (where shortage > 0) first, followed by low-stock items
+    return [
+      ...mrp.purchaseRequirements.filter((r) => r.shortageQuantity > 0),
+      ...mrp.lowStockItems
+    ];
+  }
+
+  static async createBulkRequisitionFromShortages(companyId: string, data: any, userId?: string) {
+    const reqItems = Array.isArray(data?.items) ? data.items : [];
+    const validItems = reqItems.filter((it: any) => it.itemId && Number(it.quantity) > 0);
+    if (validItems.length === 0) {
+      throw new Error('Select at least one shortage item with quantity > 0');
+    }
+
+    const dbItems = await prisma.item.findMany({
+      where: { companyId, id: { in: validItems.map((v: any) => v.itemId) } }
+    });
+    const dbItemMap = new Map(dbItems.map((it) => [it.id, it]));
+
+    return this.createRequisition(
+      companyId,
+      {
+        priority: data.priority || 'HIGH',
+        reason: data.reason || 'Order & Raw Material Shortage Procurement',
+        remarks: data.remarks || `Auto-generated purchase requisition for ${validItems.length} short item(s) across active sales orders`,
+        items: validItems.map((v: any) => {
+          const it = dbItemMap.get(v.itemId);
+          return {
+            itemId: v.itemId,
+            productName: it?.name || v.productName || 'Material',
+            productCode: it?.itemCode || v.productCode || 'SKU',
+            quantity: Number(v.quantity),
+            unit: v.unit || it?.unit || 'KG',
+            estimatedRate: Number(v.estimatedRate ?? it?.purchasePrice ?? it?.standardCost ?? 0),
+            notes: v.notes || undefined
+          };
+        })
+      },
+      userId
+    );
   }
 
   static async createRequisitionFromShortage(companyId: string, data: any, userId?: string) {

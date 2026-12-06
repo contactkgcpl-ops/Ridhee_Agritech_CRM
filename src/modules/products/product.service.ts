@@ -1,6 +1,7 @@
 import { prisma } from '../../config/db';
 import { generateDocumentNumber } from '../../services/documentSequence.service';
 import { InventorySyncService } from '../../services/inventorySync.service';
+import { normalizeQuantityUnit } from '../../utils/unitConversion';
 
 export class ProductService {
   // ==========================================
@@ -514,37 +515,7 @@ export class ProductService {
     // Calculate total quantity with unit normalization
     let totalQuantity = 0;
     for (const item of data.items) {
-      const q = Number(item.quantity) || 0;
-      const u = (item.unit || baseUnit).toUpperCase();
-
-      // Normalize to baseUnit
-      if (baseUnit === 'KG') {
-        if (u === 'GRAM' || u === 'GM' || u === 'G') {
-          totalQuantity += q / 1000;
-        } else {
-          totalQuantity += q;
-        }
-      } else if (baseUnit === 'GRAM' || baseUnit === 'GM' || baseUnit === 'G') {
-        if (u === 'KG') {
-          totalQuantity += q * 1000;
-        } else {
-          totalQuantity += q;
-        }
-      } else if (baseUnit === 'LITRE' || baseUnit === 'LTR' || baseUnit === 'L') {
-        if (u === 'ML') {
-          totalQuantity += q / 1000;
-        } else {
-          totalQuantity += q;
-        }
-      } else if (baseUnit === 'ML') {
-        if (u === 'LITRE' || u === 'LTR' || u === 'L') {
-          totalQuantity += q * 1000;
-        } else {
-          totalQuantity += q;
-        }
-      } else {
-        totalQuantity += q;
-      }
+      totalQuantity += normalizeQuantityUnit(item.quantity, item.unit, baseUnit);
     }
 
     totalQuantity = Math.round(totalQuantity * 10000) / 10000;
@@ -767,16 +738,29 @@ export class ProductService {
 
     const category = data.category?.trim() || data.categoryName?.trim() || 'Raw Materials';
 
-    const created = await prisma.rawMaterial.create({
-      data: {
-        companyId,
-        materialCode: code,
-        name: data.name.trim(),
-        category,
-        unit: (data.unit || 'KG').toUpperCase(),
-        standardCost: data.standardCost ? Number(data.standardCost) : 0,
-        status: 'ACTIVE'
-      }
+    const created = await prisma.$transaction(async (tx) => {
+      const rm = await tx.rawMaterial.create({
+        data: {
+          companyId,
+          materialCode: code,
+          name: data.name.trim(),
+          category,
+          unit: (data.unit || 'KG').toUpperCase(),
+          standardCost: data.standardCost ? Number(data.standardCost) : 0,
+          status: 'ACTIVE'
+        }
+      });
+
+      await InventorySyncService.ensureItemForRawMaterial(tx, companyId, {
+        rawMaterialId: rm.id,
+        materialCode: rm.materialCode,
+        name: rm.name,
+        unit: rm.unit,
+        standardCost: Number(rm.standardCost || 0),
+        category
+      });
+
+      return rm;
     });
 
     return {
@@ -828,6 +812,15 @@ export class ProductService {
           data.standardCost !== undefined ? Number(data.standardCost) : existing.standardCost,
         category
       }
+    });
+
+    await InventorySyncService.ensureItemForRawMaterial(prisma, companyId, {
+      rawMaterialId: updated.id,
+      materialCode: updated.materialCode,
+      name: updated.name,
+      unit: updated.unit,
+      standardCost: Number(updated.standardCost || 0),
+      category
     });
 
     return {

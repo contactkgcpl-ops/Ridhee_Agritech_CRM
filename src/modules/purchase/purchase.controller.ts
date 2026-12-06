@@ -139,6 +139,13 @@ export class PurchaseController {
   // ==========================================
   // 5. STOCK SHORTAGE & LOW-STOCK ALERTS
   // ==========================================
+  static async getOrderMaterialRequirements(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await PurchaseService.getOrderMaterialRequirements(req.user!.companyId);
+      return res.json({ success: true, data });
+    } catch (err) { next(err); }
+  }
+
   static async getStockShortageAlerts(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const alerts = await PurchaseService.getStockShortageAlerts(req.user!.companyId);
@@ -150,6 +157,13 @@ export class PurchaseController {
     try {
       const pr = await PurchaseService.createRequisitionFromShortage(req.user!.companyId, req.body, req.user!.id);
       return res.status(201).json({ success: true, message: 'Shortage Requisition generated', data: pr });
+    } catch (err) { next(err); }
+  }
+
+  static async createBulkRequisitionFromShortages(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const pr = await PurchaseService.createBulkRequisitionFromShortages(req.user!.companyId, req.body, req.user!.id);
+      return res.status(201).json({ success: true, message: 'Bulk Shortage Requisition generated', data: pr });
     } catch (err) { next(err); }
   }
 

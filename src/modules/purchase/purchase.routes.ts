@@ -47,8 +47,10 @@ router.post('/requisitions/:id/convert-to-po', requirePermission('PURCHASE', 'CR
 // ==========================================
 // 5. STOCK SHORTAGE & LOW-STOCK ALERTS
 // ==========================================
+router.get('/order-shortages', requirePermission('PURCHASE', 'VIEW'), PurchaseController.getOrderMaterialRequirements);
 router.get('/stock-alerts', requirePermission('PURCHASE', 'VIEW'), PurchaseController.getStockShortageAlerts);
 router.post('/requisitions/from-shortage', requirePermission('PURCHASE', 'CREATE'), PurchaseController.createRequisitionFromShortage);
+router.post('/requisitions/from-shortages', requirePermission('PURCHASE', 'CREATE'), PurchaseController.createBulkRequisitionFromShortages);
 
 // ==========================================
 // 6. PURCHASE ORDERS (PO)

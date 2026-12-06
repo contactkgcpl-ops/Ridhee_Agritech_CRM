@@ -12,7 +12,108 @@ export interface EnsureItemParams {
   sellingPrice?: number | null;
 }
 
+export interface EnsureRawMaterialItemParams {
+  rawMaterialId?: string | null;
+  materialCode?: string | null;
+  name?: string | null;
+  unit?: string | null;
+  standardCost?: number | null;
+  category?: string | null;
+}
+
 export class InventorySyncService {
+  private static async findOrCreateCategory(
+    db: DbClient,
+    companyId: string,
+    code: string,
+    name: string,
+    description: string
+  ) {
+    let category = await db.itemCategory.findFirst({
+      where: { companyId, code }
+    });
+    if (!category) {
+      category = await db.itemCategory.findFirst({
+        where: { companyId }
+      });
+    }
+    if (!category) {
+      category = await db.itemCategory.create({
+        data: { companyId, code, name, description }
+      });
+    }
+    return category;
+  }
+
+  /**
+   * Resolves or creates the corresponding Inventory Item for a RawMaterial.
+   */
+  static async ensureItemForRawMaterial(
+    db: DbClient,
+    companyId: string,
+    params: EnsureRawMaterialItemParams
+  ) {
+    let rmCode = params.materialCode?.trim() || null;
+    let rmName = params.name?.trim() || null;
+    let unit = params.unit?.trim().toUpperCase() || 'KG';
+    let standardCost = Number(params.standardCost || 0);
+
+    if (params.rawMaterialId) {
+      const rm = await db.rawMaterial.findFirst({
+        where: { id: params.rawMaterialId, companyId }
+      });
+      if (rm) {
+        rmCode = rmCode || rm.materialCode;
+        rmName = rmName || rm.name;
+        unit = params.unit?.trim().toUpperCase() || rm.unit || 'KG';
+        standardCost =
+          params.standardCost !== undefined && params.standardCost !== null
+            ? Number(params.standardCost)
+            : Number(rm.standardCost || 0);
+      }
+    }
+
+    if (!rmCode && !rmName) return null;
+
+    const companyItems = await db.item.findMany({ where: { companyId } });
+    const normalizedCode = rmCode?.toUpperCase().trim();
+    const normalizedName = rmName?.toLowerCase().trim();
+
+    const matched = companyItems.find((it) => {
+      if (normalizedCode && it.itemCode.toUpperCase().trim() === normalizedCode) return true;
+      if (normalizedName && it.name.toLowerCase().trim() === normalizedName) return true;
+      return false;
+    });
+
+    if (matched) return matched;
+
+    const category = await this.findOrCreateCategory(
+      db,
+      companyId,
+      'RM',
+      params.category?.trim() || 'Raw Materials',
+      'Auto-created category for raw material items'
+    );
+
+    const fallbackCode = (rmCode || `RM-${Date.now().toString().slice(-6)}`).toUpperCase().trim();
+    return db.item.create({
+      data: {
+        companyId,
+        itemCode: fallbackCode,
+        name: rmName || fallbackCode,
+        itemType: 'RAW_MATERIAL',
+        categoryId: category.id,
+        unit,
+        sellingPrice: 0,
+        purchasePrice: standardCost,
+        standardCost,
+        minStockLevel: 0,
+        reorderPoint: 0,
+        trackBatch: true,
+        isActive: true
+      }
+    });
+  }
   /**
    * Resolves or creates the corresponding Inventory Item for a Product or SalesOrderItem.
    * Keeps Product (Sales/CRM) and Item (Inventory/Purchase/Dispatch) unified without duplicates.
@@ -71,24 +172,13 @@ export class InventorySyncService {
     if (matched) return matched;
 
     // Ensure a Finished Goods category exists
-    let category = await db.itemCategory.findFirst({
-      where: { companyId, code: 'FG' }
-    });
-    if (!category) {
-      category = await db.itemCategory.findFirst({
-        where: { companyId }
-      });
-    }
-    if (!category) {
-      category = await db.itemCategory.create({
-        data: {
-          companyId,
-          code: 'FG',
-          name: 'Finished Goods',
-          description: 'Auto-created default category for finished products'
-        }
-      });
-    }
+    const category = await this.findOrCreateCategory(
+      db,
+      companyId,
+      'FG',
+      'Finished Goods',
+      'Auto-created default category for finished products'
+    );
 
     const fallbackCode = (prodCode || `SKU-${Date.now().toString().slice(-6)}`).toUpperCase().trim();
     const finalName = prodName || fallbackCode;
@@ -105,6 +195,8 @@ export class InventorySyncService {
         sellingPrice,
         purchasePrice: 0,
         standardCost: 0,
+        minStockLevel: 0,
+        reorderPoint: 0,
         trackBatch: true,
         isActive: true
       }
