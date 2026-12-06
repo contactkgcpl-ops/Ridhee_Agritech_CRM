@@ -524,15 +524,37 @@ export class ProductService {
         } else {
           totalQuantity += q;
         }
-      } else if (baseUnit === 'LITRE' || baseUnit === 'L') {
+      } else if (baseUnit === 'GRAM' || baseUnit === 'GM' || baseUnit === 'G') {
+        if (u === 'KG') {
+          totalQuantity += q * 1000;
+        } else {
+          totalQuantity += q;
+        }
+      } else if (baseUnit === 'LITRE' || baseUnit === 'LTR' || baseUnit === 'L') {
         if (u === 'ML') {
           totalQuantity += q / 1000;
+        } else {
+          totalQuantity += q;
+        }
+      } else if (baseUnit === 'ML') {
+        if (u === 'LITRE' || u === 'LTR' || u === 'L') {
+          totalQuantity += q * 1000;
         } else {
           totalQuantity += q;
         }
       } else {
         totalQuantity += q;
       }
+    }
+
+    totalQuantity = Math.round(totalQuantity * 10000) / 10000;
+
+    if (totalQuantity > baseQuantity + 0.0001) {
+      const err: any = new Error(
+        `Total ingredient quantity (${totalQuantity.toFixed(3)} ${baseUnit}) exceeds the configured finished product base (${baseQuantity.toFixed(3)} ${baseUnit}). Please reduce ingredient quantities or increase the Finished Product Base.`
+      );
+      err.statusCode = 400;
+      throw err;
     }
 
     // Single final recipe: No version increments or history needed
