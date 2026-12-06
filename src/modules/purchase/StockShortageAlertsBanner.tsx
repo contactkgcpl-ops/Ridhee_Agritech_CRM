@@ -12,7 +12,11 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 
-export const StockShortageAlertsBanner: React.FC = () => {
+interface StockShortageAlertsBannerProps {
+  onViewFullScreen?: () => void;
+}
+
+export const StockShortageAlertsBanner: React.FC<StockShortageAlertsBannerProps> = ({ onViewFullScreen }) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const [selectedAlert, setSelectedAlert] = useState<any>(null);
   const [orderQty, setOrderQty] = useState<number>(0);
@@ -59,6 +63,14 @@ export const StockShortageAlertsBanner: React.FC = () => {
         </div>
 
         <div className="flex items-center space-x-2">
+          {onViewFullScreen && (
+            <button
+              onClick={onViewFullScreen}
+              className="flex items-center space-x-1 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-none transition-colors"
+            >
+              <span>Open Full MRP Screen</span>
+            </button>
+          )}
           <button
             onClick={() => setIsExpanded(!isExpanded)}
             className="flex items-center space-x-1 px-3 py-1.5 bg-amber-200 hover:bg-amber-300 text-amber-900 font-semibold rounded-none transition-colors"

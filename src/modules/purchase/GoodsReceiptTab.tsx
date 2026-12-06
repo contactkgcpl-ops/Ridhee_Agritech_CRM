@@ -100,15 +100,15 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
       const defaultWarehouseId = warehouses[0]?.id || '';
 
       const grnItems = (po.items || []).map((poItem: any) => {
-        const ordered = Number(poItem.orderedQuantity) || 0;
+        const ordered = Number(poItem.quantity ?? poItem.orderedQuantity) || 0;
         const alreadyReceived = Number(poItem.receivedQuantity) || 0;
         const pending = Math.max(0, ordered - alreadyReceived);
 
         return {
           purchaseOrderItemId: poItem.id,
           itemId: poItem.itemId,
-          productName: poItem.item?.name || 'Raw Material',
-          productCode: poItem.item?.code || '',
+          productName: poItem.productName || poItem.item?.name || 'Raw Material',
+          productCode: poItem.productCode || poItem.item?.itemCode || poItem.item?.code || '',
           orderedQuantity: ordered,
           receivedQuantity: pending,
           acceptedQuantity: pending,
@@ -117,7 +117,7 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
           mfgDate: '',
           expiryDate: '',
           rejectionReason: '',
-          unitPrice: Number(poItem.unitPrice) || 0,
+          unitPrice: Number(poItem.unitRate ?? poItem.unitPrice) || 0,
           unit: poItem.unit || poItem.item?.unit || 'PCS'
         };
       });
@@ -143,6 +143,9 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
       queryClient.invalidateQueries({ queryKey: ['purchaseOrdersList'] });
       queryClient.invalidateQueries({ queryKey: ['purchaseDashboardAnalytics'] });
       queryClient.invalidateQueries({ queryKey: ['inventoryItems'] });
+      queryClient.invalidateQueries({ queryKey: ['inventoryProducts'] });
+      queryClient.invalidateQueries({ queryKey: ['orderShortages'] });
+      queryClient.invalidateQueries({ queryKey: ['stockShortageAlerts'] });
       setCreateModalOpen(false);
       alert(`Goods Receipt ${data.data?.grnNumber || 'GRN'} successfully created and approved! Stock batches updated.`);
     },

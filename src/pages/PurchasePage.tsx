@@ -10,10 +10,12 @@ import {
   ShieldCheck,
   RotateCcw,
   DollarSign,
-  FileBarChart
+  FileBarChart,
+  AlertTriangle
 } from 'lucide-react';
 
 import { StockShortageAlertsBanner } from '../modules/purchase/StockShortageAlertsBanner';
+import { OrderRequirementsTab } from '../modules/purchase/OrderRequirementsTab';
 import { PurchaseDashboardTab } from '../modules/purchase/PurchaseDashboardTab';
 import { VendorsTab } from '../modules/purchase/VendorsTab';
 import { VendorProductsTab } from '../modules/purchase/VendorProductsTab';
@@ -32,6 +34,7 @@ export const PurchasePage: React.FC = () => {
   // Active tab state
   const validTabs = [
     'dashboard',
+    'shortages',
     'vendors',
     'vendor-products',
     'requisitions',
@@ -53,6 +56,7 @@ export const PurchasePage: React.FC = () => {
 
   const tabsConfig = [
     { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { key: 'shortages', label: 'Order Shortages & MRP', icon: AlertTriangle },
     { key: 'vendors', label: 'Vendors', icon: Users },
     { key: 'vendor-products', label: 'Vendor Products & Prices', icon: Tags },
     { key: 'requisitions', label: 'Purchase Requisitions', icon: FileText },
@@ -67,7 +71,7 @@ export const PurchasePage: React.FC = () => {
   return (
     <div className="p-6 space-y-4 max-w-[1600px] mx-auto min-h-screen">
       {/* Stock Shortage & Low Stock Alerts Banner */}
-      <StockShortageAlertsBanner />
+      <StockShortageAlertsBanner onViewFullScreen={() => handleTabChange('shortages')} />
 
       {/* 10-Tab Navigation Bar */}
       <div className="bg-white border border-slate-200 overflow-x-auto">
@@ -96,6 +100,7 @@ export const PurchasePage: React.FC = () => {
       {/* Tab Contents */}
       <div className="transition-all">
         {currentTab === 'dashboard' && <PurchaseDashboardTab onNavigateTab={handleTabChange} />}
+        {currentTab === 'shortages' && <OrderRequirementsTab onNavigateTab={handleTabChange} />}
         {currentTab === 'vendors' && <VendorsTab />}
         {currentTab === 'vendor-products' && <VendorProductsTab />}
         {currentTab === 'requisitions' && <PurchaseRequisitionsTab onNavigateTab={handleTabChange} />}

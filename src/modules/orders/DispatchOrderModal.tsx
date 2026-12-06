@@ -112,6 +112,9 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
       queryClient.invalidateQueries({ queryKey: ['inventoryDashboard'] });
       queryClient.invalidateQueries({ queryKey: ['stockLedger'] });
       queryClient.invalidateQueries({ queryKey: ['ordersForDispatch'] });
+      queryClient.invalidateQueries({ queryKey: ['orderShortages'] });
+      queryClient.invalidateQueries({ queryKey: ['stockShortageAlerts'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
       const dn = res?.data?.data?.dispatchNumber || 'Dispatch Note';
       alert(`${dn} created! Physical stock has been deducted and order status updated.`);
       onClose();
@@ -310,10 +313,15 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                           <span>{whStock} {it.unit} Ready</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center space-x-1 text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-1">
+                        <span className="inline-flex items-center space-x-1 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1">
                           <AlertTriangle className="w-3.5 h-3.5" />
-                          <span>0 {it.unit} in Warehouse</span>
+                          <span>0 {it.unit} Ready (Uses Recipe RM if any)</span>
                         </span>
+                      )}
+                      {short && whStock > 0 && (
+                        <p className="text-[10px] text-amber-700 mt-1">
+                          {whStock} {it.unit} ready + {(it.dispatchQty - whStock).toFixed(2)} {it.unit} via Recipe RM
+                        </p>
                       )}
                     </div>
 
