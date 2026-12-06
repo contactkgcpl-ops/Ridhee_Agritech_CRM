@@ -21,6 +21,7 @@ import { api } from '../../services/api';
 import { Product, ProductRecipe, ProductRecipeItem, RawMaterialItem } from './types';
 import { AddRawMaterialModal } from './AddRawMaterialModal';
 import { EditProductModal } from './EditProductModal';
+import { calculateRecipeTotal } from './recipeUtils';
 
 interface ProductDetailPageProps {
   productId: string;
@@ -36,7 +37,7 @@ interface DraftRow {
   remarks?: string;
 }
 
-const UNITS = ['KG', 'GM', 'LITRE', 'ML', 'PCS'];
+const UNITS = ['KG', 'GM', 'LITRE', 'ML', 'PCS', 'BOX', 'BAG'];
 
 export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId, onBack }) => {
   const [product, setProduct] = useState<Product | null>(null);
@@ -160,35 +161,15 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
   };
 
   // Unit conversion & sum calculation
-  const totalCalculatedQuantity = useMemo(() => {
-    let sum = 0;
-    for (const r of rows) {
-      const q = parseFloat(String(r.quantity)) || 0;
-      const u = (r.unit || baseUnit).toUpperCase();
-
-      if (baseUnit === 'KG') {
-        if (u === 'GRAM' || u === 'GM' || u === 'G') {
-          sum += q / 1000;
-        } else {
-          sum += q;
-        }
-      } else if (baseUnit === 'LITRE' || baseUnit === 'L') {
-        if (u === 'ML') {
-          sum += q / 1000;
-        } else {
-          sum += q;
-        }
-      } else {
-        sum += q;
-      }
-    }
-    // Round to 4 decimal places
-    return Math.round(sum * 10000) / 10000;
-  }, [rows, baseUnit]);
+  const totalCalculatedQuantity = useMemo(
+    () => calculateRecipeTotal(rows, baseUnit),
+    [rows, baseUnit]
+  );
 
   // Variance check against baseQuantity
   const variance = Math.round((totalCalculatedQuantity - baseQuantity) * 10000) / 10000;
   const isBalanced = Math.abs(variance) < 0.0001;
+  const isOverLimit = totalCalculatedQuantity > baseQuantity + 0.0001;
 
   // Handle Save Recipe
   const handleSaveRecipe = async (targetStatus?: 'ACTIVE' | 'DRAFT') => {
@@ -201,6 +182,12 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
       const validRows = rows.filter((r) => r.rawMaterialId && parseFloat(String(r.quantity)) > 0);
       if (validRows.length === 0) {
         throw new Error('Please select at least one raw material with a valid quantity');
+      }
+
+      if (isOverLimit) {
+        throw new Error(
+          `Warning: Total ingredient quantity (${totalCalculatedQuantity.toFixed(3)} ${baseUnit}) exceeds the Finished Product Base (${baseQuantity.toFixed(3)} ${baseUnit}). Reduce ingredient quantities or increase the Finished Product Base.`
+        );
       }
 
       // Check duplicate raw materials in recipe
@@ -401,7 +388,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
               <p className="text-xs text-slate-500">
                 {recipeEnabled ? (
                   <>
-                    Default defined on a <span className="font-semibold text-slate-800">1 {baseUnit} Finished Product</span> basis
+                    Default defined on a <span className="font-semibold text-slate-800">{baseQuantity} {baseUnit} Finished Product</span> basis
                   </>
                 ) : (
                   'Recipe formulation is turned OFF for this product. Turn ON to define ingredients.'
@@ -636,6 +623,13 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                   <span>Balanced Formulation ({baseQuantity.toFixed(3)} {baseUnit})</span>
                 </div>
+              ) : isOverLimit ? (
+                <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-rose-100 border border-rose-300 text-rose-800 text-xs font-bold shadow-2xs">
+                  <AlertTriangle className="w-4 h-4 text-rose-600" />
+                  <span>
+                    Exceeds Limit: +{variance.toFixed(3)} {baseUnit}
+                  </span>
+                </div>
               ) : (
                 <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-amber-100 border border-amber-300 text-amber-800 text-xs font-bold shadow-2xs">
                   <AlertTriangle className="w-4 h-4 text-amber-600" />
@@ -647,8 +641,20 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
             </div>
           </div>
 
+          {/* Over-Limit Red Warning */}
+          {isOverLimit && (
+            <div className="p-4 bg-rose-50 rounded-xl border border-rose-300 flex items-start space-x-2.5 text-xs text-rose-800">
+              <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+              <div>
+                <strong>Warning — Recipe Limit Exceeded:</strong> Total ingredient quantity (
+                <strong>{totalCalculatedQuantity.toFixed(3)} {baseUnit}</strong>) is more than the configured Finished Product Base (
+                <strong>{baseQuantity.toFixed(3)} {baseUnit}</strong>). Please reduce ingredient quantities or increase the Finished Product Base before saving.
+              </div>
+            </div>
+          )}
+
           {/* Variance Explanation Alert & Input */}
-          {!isBalanced && (
+          {!isBalanced && !isOverLimit && (
             <div className="p-4 bg-amber-50/80 rounded-xl border border-amber-200 space-y-2">
               <div className="flex items-start space-x-2 text-xs text-amber-900">
                 <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />

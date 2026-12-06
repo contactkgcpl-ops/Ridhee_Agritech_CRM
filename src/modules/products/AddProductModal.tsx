@@ -18,6 +18,7 @@ import { api } from '../../services/api';
 import { Product, RawMaterialItem } from './types';
 import { AddRawMaterialModal } from './AddRawMaterialModal';
 import { CategorySelector, PRODUCT_CATEGORIES, RAW_MATERIAL_CATEGORIES } from './CategorySelector';
+import { calculateRecipeTotal } from './recipeUtils';
 
 interface AddProductModalProps {
   isOpen: boolean;
@@ -112,29 +113,11 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   };
 
   // Recipe calculation for Step 2
-  const totalRecipeWeight = useMemo(() => {
-    let sum = 0;
-    for (const item of recipeItems) {
-      const q = parseFloat(String(item.quantity)) || 0;
-      const u = (item.unit || baseUnit).toUpperCase();
-      if (baseUnit === 'KG') {
-        if (u === 'GRAM' || u === 'GM' || u === 'G') {
-          sum += q / 1000;
-        } else {
-          sum += q;
-        }
-      } else if (baseUnit === 'LITRE' || baseUnit === 'L') {
-        if (u === 'ML') {
-          sum += q / 1000;
-        } else {
-          sum += q;
-        }
-      } else {
-        sum += q;
-      }
-    }
-    return Math.round(sum * 10000) / 10000;
-  }, [recipeItems, baseUnit]);
+  const totalRecipeWeight = useMemo(
+    () => calculateRecipeTotal(recipeItems, baseUnit),
+    [recipeItems, baseUnit]
+  );
+  const isRecipeOverLimit = totalRecipeWeight > 1.0001;
 
   // Live Raw Material formulation cost calculation for 1 baseUnit
   const totalRawMaterialCost = useMemo(() => {
@@ -270,6 +253,13 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     const validItems = recipeItems.filter((i) => i.rawMaterialId && Number(i.quantity) > 0);
     if (validItems.length === 0) {
       setError('Please add at least one raw material item with a valid quantity');
+      return;
+    }
+
+    if (isRecipeOverLimit) {
+      setError(
+        `Warning: Total ingredient quantity (${totalRecipeWeight.toFixed(3)} ${baseUnit}) cannot exceed 1.000 ${baseUnit}. Please reduce the ingredient quantities.`
+      );
       return;
     }
 
@@ -764,7 +754,19 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
               <div className="text-xs text-slate-600 bg-slate-50 p-2.5 border border-slate-200 rounded-none flex items-center justify-between">
                 <span>Select raw materials from dropdown and enter the required weights for 1 {baseUnit} finished product:</span>
                 <span className="font-semibold text-slate-800">
-                  Total Weight: <span className={totalRecipeWeight === 1.0 ? 'text-emerald-600 font-bold' : 'text-blue-700 font-bold'}>{totalRecipeWeight.toFixed(3)} {baseUnit}</span> / 1.000 {baseUnit}
+                  Total Weight:{' '}
+                  <span
+                    className={`font-bold ${
+                      isRecipeOverLimit
+                        ? 'text-rose-600'
+                        : Math.abs(totalRecipeWeight - 1.0) < 0.0001
+                          ? 'text-emerald-600'
+                          : 'text-blue-700'
+                    }`}
+                  >
+                    {totalRecipeWeight.toFixed(3)} {baseUnit}
+                  </span>{' '}
+                  / 1.000 {baseUnit}
                 </span>
               </div>
 
@@ -882,10 +884,15 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                   <span>+ Add Ingredient Row</span>
                 </button>
 
-                {totalRecipeWeight === 1.0 ? (
+                {Math.abs(totalRecipeWeight - 1.0) < 0.0001 ? (
                   <span className="inline-flex items-center text-xs text-emerald-700 bg-emerald-50 px-2.5 py-1 border border-emerald-200 rounded-none font-medium">
                     <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-600" />
-                    Ingredients perfectly balanced to 1.000 {baseUnit}
+                    Ingredients balanced to 1.000 {baseUnit}
+                  </span>
+                ) : isRecipeOverLimit ? (
+                  <span className="inline-flex items-center text-xs text-rose-700 bg-rose-50 px-2.5 py-1 border border-rose-300 rounded-none font-semibold">
+                    <AlertCircle className="w-3.5 h-3.5 mr-1 text-rose-600" />
+                    Exceeds 1.000 {baseUnit} limit ({totalRecipeWeight.toFixed(3)} {baseUnit})
                   </span>
                 ) : (
                   <span className="text-[11px] text-amber-700 bg-amber-50 px-2.5 py-1 border border-amber-200 rounded-none">
@@ -893,6 +900,15 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                   </span>
                 )}
               </div>
+
+              {isRecipeOverLimit && (
+                <div className="p-3 bg-rose-50 border border-rose-300 rounded-none flex items-start space-x-2 text-xs text-rose-800">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Warning:</strong> Total ingredient quantity (<strong>{totalRecipeWeight.toFixed(3)} {baseUnit}</strong>) is more than the <strong>1.000 {baseUnit}</strong> formulation base. Reduce ingredient quantities to 1.000 {baseUnit} or less to save.
+                  </span>
+                </div>
+              )}
 
               {/* Remarks */}
               <div>
