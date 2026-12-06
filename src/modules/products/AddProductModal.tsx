@@ -311,6 +311,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
 
   // Recipe row mutations
   const handleRecipeItemChange = (index: number, field: keyof RecipeDraftItem, value: any) => {
+    if (error) setError(null);
     const updated = [...recipeItems];
     updated[index] = { ...updated[index], [field]: value };
 
@@ -325,10 +326,12 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   };
 
   const handleAddRecipeRow = () => {
+    if (error) setError(null);
     setRecipeItems([...recipeItems, { rawMaterialId: '', quantity: '', unit: baseUnit, remarks: '' }]);
   };
 
   const handleRemoveRecipeRow = (index: number) => {
+    if (error) setError(null);
     if (recipeItems.length <= 1) {
       setRecipeItems([{ rawMaterialId: '', quantity: '', unit: baseUnit, remarks: '' }]);
       return;
@@ -928,7 +931,10 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
               <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
                 <button
                   type="button"
-                  onClick={() => setProductStep(1)}
+                  onClick={() => {
+                    setError(null);
+                    setProductStep(1);
+                  }}
                   disabled={loading}
                   className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-300 rounded-none hover:bg-slate-50 transition-colors"
                 >

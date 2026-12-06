@@ -132,6 +132,8 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
 
   // Add row
   const handleAddRow = () => {
+    if (error) setError(null);
+    if (successMsg) setSuccessMsg(null);
     setRows([
       ...rows,
       { rawMaterialId: '', unit: baseUnit === 'KG' ? 'KG' : 'PCS', quantity: '', remarks: '' }
@@ -140,11 +142,15 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
 
   // Remove row
   const handleRemoveRow = (idx: number) => {
+    if (error) setError(null);
+    if (successMsg) setSuccessMsg(null);
     setRows(rows.filter((_, i) => i !== idx));
   };
 
   // Update row
   const handleRowChange = (idx: number, field: keyof DraftRow, value: any) => {
+    if (error) setError(null);
+    if (successMsg) setSuccessMsg(null);
     const updated = [...rows];
     updated[idx] = { ...updated[idx], [field]: value };
 
@@ -407,7 +413,10 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
                 <input
                   type="checkbox"
                   checked={recipeEnabled}
-                  onChange={(e) => setRecipeEnabled(e.target.checked)}
+                  onChange={(e) => {
+                    if (error) setError(null);
+                    setRecipeEnabled(e.target.checked);
+                  }}
                   className="sr-only peer"
                 />
                 <div className="w-10 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
@@ -446,7 +455,11 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
                 step="any"
                 min="0.001"
                 value={baseQuantity}
-                onChange={(e) => setBaseQuantity(parseFloat(e.target.value) || 1.0)}
+                onChange={(e) => {
+                  if (error) setError(null);
+                  if (successMsg) setSuccessMsg(null);
+                  setBaseQuantity(parseFloat(e.target.value) || 1.0);
+                }}
                 className="w-24 px-2.5 py-1 text-xs font-bold text-center bg-white border border-blue-200 rounded-md shadow-2xs focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
               <span className="text-xs font-bold text-blue-900">{baseUnit}</span>
