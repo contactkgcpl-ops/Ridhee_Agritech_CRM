@@ -49,6 +49,12 @@ export const AppLayout: React.FC = () => {
     setMobileMenuOpen(false);
   }, [location.pathname]);
 
+  useEffect(() => {
+    if (user?.company?.name) {
+      document.title = user.company.name;
+    }
+  }, [user?.company?.name]);
+
   // Global Ctrl+K / Cmd+K keyboard shortcut
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -128,12 +134,26 @@ export const AppLayout: React.FC = () => {
       <aside className="hidden lg:flex lg:flex-col lg:w-64 bg-white border-r border-slate-200 fixed inset-y-0 left-0 z-30 shadow-sm">
         {/* Brand Header */}
         <div className="h-16 flex items-center px-6 border-b border-slate-100 space-x-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-700 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-blue-500/20">
-            <Building2 className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="font-bold text-sm tracking-tight text-slate-900 leading-none">APEX ERP</h1>
-            <p className="text-[10px] text-slate-500 font-medium uppercase tracking-wider mt-0.5">Enterprise Suite</p>
+          {user?.company?.logoUrl ? (
+            <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 p-1 flex items-center justify-center overflow-hidden shrink-0">
+              <img
+                src={user.company.logoUrl}
+                alt={user.company.name || 'Company Logo'}
+                className="w-full h-full object-contain"
+              />
+            </div>
+          ) : (
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-teal-600 to-emerald-500 flex items-center justify-center text-white shadow-md shadow-teal-500/20 shrink-0">
+              <Building2 className="w-5 h-5" />
+            </div>
+          )}
+          <div className="min-w-0">
+            <h1 className="font-bold text-sm tracking-tight text-slate-900 leading-none truncate">
+              {user?.company?.name || 'Company ERP'}
+            </h1>
+            <p className="text-[10px] text-slate-500 font-medium tracking-wider mt-0.5 truncate">
+              {user?.company?.website || 'Business Workspace'}
+            </p>
           </div>
         </div>
 
@@ -166,7 +186,7 @@ export const AppLayout: React.FC = () => {
         <div className="p-3 border-t border-slate-100 bg-slate-50/50">
           <div className="flex items-center space-x-2 text-xs text-slate-600 px-2 py-1">
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            <span className="truncate font-medium">{user?.company?.name || 'Apex Pvt Ltd'}</span>
+            <span className="truncate font-medium">{user?.company?.name || 'Company Workspace'}</span>
           </div>
         </div>
       </aside>
@@ -182,11 +202,23 @@ export const AppLayout: React.FC = () => {
           />
           <div className="relative flex flex-col w-72 max-w-xs bg-white shadow-2xl z-10">
             <div className="h-16 flex items-center justify-between px-6 border-b border-slate-100">
-              <div className="flex items-center space-x-3">
-                <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white">
-                  <Building2 className="w-4 h-4" />
-                </div>
-                <span className="font-bold text-slate-800 text-sm">APEX ERP</span>
+              <div className="flex items-center space-x-3 min-w-0">
+                {user?.company?.logoUrl ? (
+                  <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 p-0.5 flex items-center justify-center overflow-hidden shrink-0">
+                    <img
+                      src={user.company.logoUrl}
+                      alt={user.company.name || 'Company Logo'}
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                ) : (
+                  <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center text-white shrink-0">
+                    <Building2 className="w-4 h-4" />
+                  </div>
+                )}
+                <span className="font-bold text-slate-800 text-sm truncate">
+                  {user?.company?.name || 'Company ERP'}
+                </span>
               </div>
               <button
                 onClick={() => setMobileMenuOpen(false)}

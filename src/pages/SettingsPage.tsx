@@ -23,10 +23,12 @@ import {
   RefreshCw,
   Phone,
   Mail,
-  MapPin
+  MapPin,
+  Upload
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { readAndOptimizeLogoFile } from '../utils/imageUpload';
 
 export const SettingsPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'users' | 'roles' | 'company'>('users');
@@ -103,6 +105,7 @@ export const SettingsPage: React.FC = () => {
     email: '',
     phone: '',
     website: '',
+    logoUrl: '',
     address: '',
     city: '',
     state: '',
@@ -121,6 +124,7 @@ export const SettingsPage: React.FC = () => {
         email: companyProfile.email || '',
         phone: companyProfile.phone || '',
         website: companyProfile.website || '',
+        logoUrl: companyProfile.logoUrl || '',
         address: companyProfile.address || '',
         city: companyProfile.city || '',
         state: companyProfile.state || '',
@@ -698,6 +702,52 @@ export const SettingsPage: React.FC = () => {
             </div>
           ) : (
             <form onSubmit={handleSaveCompany} className="space-y-4 text-xs">
+              <div className="flex items-center space-x-4 p-3 rounded-lg border border-slate-200 bg-slate-50/70">
+                <div className="w-14 h-14 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center overflow-hidden shrink-0">
+                  {companyForm.logoUrl ? (
+                    <img src={companyForm.logoUrl} alt="Company Logo" className="w-full h-full object-contain" />
+                  ) : (
+                    <Building2 className="w-6 h-6 text-slate-400" />
+                  )}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-slate-800">Company Brand Logo</p>
+                  <p className="text-[11px] text-slate-500">PNG, JPG, WEBP or SVG (max 5MB)</p>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <label className="cursor-pointer inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-semibold">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{companyForm.logoUrl ? 'Change' : 'Upload'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        try {
+                          const logoData = await readAndOptimizeLogoFile(file);
+                          setCompanyForm(prev => ({ ...prev, logoUrl: logoData }));
+                        } catch (err: any) {
+                          alert(err.message || 'Invalid logo image');
+                        } finally {
+                          e.target.value = '';
+                        }
+                      }}
+                    />
+                  </label>
+                  {companyForm.logoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setCompanyForm(prev => ({ ...prev, logoUrl: '' }))}
+                      className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 font-semibold"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Company Legal Name *</label>

@@ -13,6 +13,8 @@ export interface User {
     code: string;
     currency: string;
     taxNumber?: string;
+    website?: string | null;
+    logoUrl?: string | null;
   };
   branch?: {
     id: string;
