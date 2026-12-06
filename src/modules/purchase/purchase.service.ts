@@ -1462,7 +1462,7 @@ export class PurchaseService {
 
     const itemsData = (data.items || []).map((it: any) => {
       const qty = Number(it.quantity || 1);
-      const rate = Number(it.unitRate || 0);
+      const rate = Number(it.unitRate ?? it.unitPrice ?? 0);
       const discPercent = Number(it.discountPercent || 0);
       const gross = qty * rate;
       const discAmt = gross * (discPercent / 100);
@@ -1532,7 +1532,11 @@ export class PurchaseService {
         poDate: data.poDate ? new Date(data.poDate) : new Date(),
         supplierId: data.supplierId,
         prId: data.prId || undefined,
-        deliveryDate: data.deliveryDate ? new Date(data.deliveryDate) : new Date(Date.now() + 7 * 86400000),
+        deliveryDate: data.deliveryDate
+          ? new Date(data.deliveryDate)
+          : data.expectedDeliveryDate
+            ? new Date(data.expectedDeliveryDate)
+            : new Date(Date.now() + 7 * 86400000),
         vendorQuotationRef: data.vendorQuotationRef || data.quotationReference,
         billingAddress: data.billingAddress || company?.address || '',
         deliveryAddress: data.deliveryAddress || company?.address || '',
@@ -1667,6 +1671,15 @@ export class PurchaseService {
 
     // Use interactive transaction to guarantee ACID inventory invariant
     return prisma.$transaction(async (tx) => {
+      let resolvedSupplierId = data.supplierId;
+      if (!resolvedSupplierId && data.purchaseOrderId) {
+        const poHeader = await tx.purchaseOrder.findUnique({
+          where: { id: data.purchaseOrderId },
+          select: { supplierId: true }
+        });
+        resolvedSupplierId = poHeader?.supplierId;
+      }
+
       // 1. Create GRN Header
       const grn = await tx.gRN.create({
         data: {
@@ -1674,7 +1687,7 @@ export class PurchaseService {
           grnNumber,
           grnDate: data.grnDate ? new Date(data.grnDate) : new Date(),
           purchaseOrderId: data.purchaseOrderId,
-          supplierId: data.supplierId,
+          supplierId: resolvedSupplierId,
           warehouseId: data.warehouseId,
           challanNumber: data.challanNumber,
           challanDate: data.challanDate ? new Date(data.challanDate) : new Date(),
@@ -1716,6 +1729,7 @@ export class PurchaseService {
         }
 
         // Create GRNItem
+        const itemRate = Number(item.unitRate ?? item.unitPrice ?? 0);
         await tx.gRNItem.create({
           data: {
             grnId: grn.id,
@@ -1729,7 +1743,7 @@ export class PurchaseService {
             damagedQuantity: damagedQty,
             quarantineQuantity: 0,
             unit: item.unit || 'KG',
-            unitRate: Number(item.unitRate || 0),
+            unitRate: itemRate,
             batchNumber: batchNum,
             manufacturingDate: item.manufacturingDate ? new Date(item.manufacturingDate) : undefined,
             expiryDate: item.expiryDate ? new Date(item.expiryDate) : undefined,
@@ -1934,8 +1948,8 @@ export class PurchaseService {
 
     let totalReturnValue = 0;
     const itemsData = (data.items || []).map((it: any) => {
-      const qty = Number(it.returnQuantity || 1);
-      const rate = Number(it.unitRate || 0);
+      const qty = Number(it.returnQuantity ?? it.quantity ?? 1);
+      const rate = Number(it.unitRate ?? it.unitPrice ?? 0);
       const amount = qty * rate;
       const taxRate = Number(it.taxRate || 0);
       const taxAmt = amount * (taxRate / 100);
