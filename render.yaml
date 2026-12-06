@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: erp-backend-api
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build:postgres
+    startCommand: npm run start:postgres
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false

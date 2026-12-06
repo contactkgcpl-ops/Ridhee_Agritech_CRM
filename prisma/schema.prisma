@@ -1,0 +1,1603 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id                   String                @id @default(uuid())
+  name                 String
+  code                 String                @unique
+  taxNumber            String?
+  panNumber            String?
+  email                String
+  phone                String
+  website              String?
+  currency             String                @default("INR")
+  address              String
+  city                 String
+  state                String
+  pincode              String
+  country              String                @default("India")
+  logoUrl              String?
+  financialYearStart   Int                   @default(4)
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  accounts             Account[]
+  activityLogs         ActivityLog[]
+  boms                 BOM[]
+  branches             Branch[]
+  customers            Customer[]
+  customerPayments     CustomerPayment[]
+  departments          Department[]
+  dispatchNotes        DispatchNote[]
+  documentSequences    DocumentSequence[]
+  employees            Employee[]
+  grns                 GRN[]
+  items                Item[]
+  itemCategories       ItemCategory[]
+  journalEntries       JournalEntry[]
+  leads                Lead[]
+  leadFollowUps        LeadFollowUp[]
+  materialIssues       MaterialIssue[]
+  notifications        Notification[]
+  paymentVouchers      PaymentVoucher[]
+  products             Product[]
+  productRecipes       ProductRecipe[]
+  productionOrders     ProductionOrder[]
+  productionPlans      ProductionPlan[]
+  purchaseOrders       PurchaseOrder[]
+  purchaseRequisitions PurchaseRequisition[]
+  purchaseReturns      PurchaseReturn[]
+  qualityInspections   QualityInspection[]
+  quotations           Quotation[]
+  rawMaterials         RawMaterial[]
+  receiptVouchers      ReceiptVoucher[]
+  roles                Role[]
+  salesInvoices        SalesInvoice[]
+  salesOrders          SalesOrder[]
+  stockBatches         StockBatch[]
+  stockTransactions    StockTransaction[]
+  suppliers            Supplier[]
+  users                User[]
+  VendorActivity       VendorActivity[]
+  vendorProducts       VendorProduct[]
+  VendorSettlement     VendorSettlement[]
+  warehouses           Warehouse[]
+  expenses             Expense[]
+  expenseCategories    ExpenseCategory[]
+}
+
+model Branch {
+  id           String      @id @default(uuid())
+  companyId    String
+  name         String
+  code         String
+  address      String
+  state        String
+  phone        String?
+  isMainBranch Boolean     @default(false)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  company      Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  users        User[]
+  warehouses   Warehouse[]
+
+  @@unique([companyId, code])
+}
+
+model Department {
+  id                   String                @id @default(uuid())
+  companyId            String
+  name                 String
+  code                 String
+  description          String?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  company              Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employees            Employee[]
+  purchaseRequisitions PurchaseRequisition[]
+
+  @@unique([companyId, code])
+}
+
+model User {
+  id                  String         @id @default(uuid())
+  companyId           String
+  branchId            String?
+  employeeId          String?        @unique
+  email               String         @unique
+  passwordHash        String
+  firstName           String
+  lastName            String
+  phone               String?
+  avatarUrl           String?
+  isActive            Boolean        @default(true)
+  lastLoginAt         DateTime?
+  refreshToken        String?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  activityLogs        ActivityLog[]
+  followUps           FollowUp[]
+  leadsConverted      Lead[]         @relation("ConvertedLeads")
+  leadsCreated        Lead[]         @relation("CreatedLeads")
+  leadsAssigned       Lead[]         @relation("AssignedLeads")
+  leadFollowUps       LeadFollowUp[] @relation("AssignedLeadFollowUps")
+  notifications       Notification[]
+  productsCreated     Product[]      @relation("CreatedProducts")
+  approvedSalesOrders SalesOrder[]   @relation("ApprovedSalesOrders")
+  createdSalesOrders  SalesOrder[]   @relation("CreatedSalesOrders")
+  assignedSalesOrders SalesOrder[]   @relation("AssignedSalesOrders")
+  employee            Employee?      @relation(fields: [employeeId], references: [id])
+  branch              Branch?        @relation(fields: [branchId], references: [id])
+  company             Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userRoles           UserRole[]
+}
+
+model Role {
+  id              String           @id @default(uuid())
+  companyId       String
+  name            String
+  code            String
+  description     String?
+  isSystem        Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  company         Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@unique([companyId, code])
+}
+
+model Permission {
+  id              String           @id @default(uuid())
+  module          String
+  action          String
+  description     String?
+  createdAt       DateTime         @default(now())
+  rolePermissions RolePermission[]
+
+  @@unique([module, action])
+}
+
+model RolePermission {
+  id           String     @id @default(uuid())
+  roleId       String
+  permissionId String
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+}
+
+model UserRole {
+  id     String @id @default(uuid())
+  userId String
+  roleId String
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+}
+
+model ActivityLog {
+  id         String   @id @default(uuid())
+  companyId  String
+  userId     String?
+  module     String
+  action     String
+  entityId   String?
+  entityType String?
+  details    String?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  user       User?    @relation(fields: [userId], references: [id])
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  companyId String
+  userId    String
+  title     String
+  message   String
+  type      String   @default("INFO")
+  link      String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model DocumentSequence {
+  id            String  @id @default(uuid())
+  companyId     String
+  documentType  String
+  prefix        String
+  nextNumber    Int     @default(1)
+  padding       Int     @default(4)
+  financialYear String
+  company       Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, documentType, financialYear])
+}
+
+model Lead {
+  id                  String         @id @default(uuid())
+  companyId           String
+  leadNumber          String         @unique
+  leadName            String
+  companyName         String?
+  industry            String?
+  website             String?
+  country             String?        @default("India")
+  state               String?        @default("Maharashtra")
+  city                String?
+  address             String?
+  pincode             String?
+  contactPerson       String?
+  designation         String?
+  mobile              String
+  whatsapp            String?
+  email               String?
+  alternatePhone      String?
+  source              String         @default("WEBSITE")
+  interestedIn        String?
+  requirementDetails  String?
+  estimatedBudget     Decimal        @default(0)
+  expectedValue       Decimal        @default(0)
+  expectedOrderValue  Decimal        @default(0)
+  expectedClosingDate DateTime?
+  priority            String         @default("MEDIUM")
+  status              String         @default("NEW")
+  assignedToId        String?
+  createdById         String?
+  nextFollowUpAt      DateTime?
+  convertedAt         DateTime?
+  convertedById       String?
+  customerId          String?
+  orderId             String?
+  lostReason          String?
+  lostRemarks         String?
+  notes               String?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  legacyFollowUps     FollowUp[]
+  order               SalesOrder?    @relation("LeadOrder", fields: [orderId], references: [id])
+  customer            Customer?      @relation(fields: [customerId], references: [id])
+  convertedBy         User?          @relation("ConvertedLeads", fields: [convertedById], references: [id])
+  createdBy           User?          @relation("CreatedLeads", fields: [createdById], references: [id])
+  assignedTo          User?          @relation("AssignedLeads", fields: [assignedToId], references: [id])
+  company             Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  activities          LeadActivity[]
+  followUps           LeadFollowUp[]
+  products            LeadProduct[]
+  quotations          Quotation[]
+  sourceOrders        SalesOrder[]   @relation("OrderSourceLead")
+
+  @@index([companyId, status])
+  @@index([mobile])
+  @@index([email])
+}
+
+model Customer {
+  id              String            @id @default(uuid())
+  companyId       String
+  customerCode    String
+  name            String
+  contactPerson   String?
+  gstin           String?
+  pan             String?
+  email           String?
+  phone           String
+  billingAddress  String
+  shippingAddress String
+  city            String?
+  state           String
+  pincode         String?
+  paymentTerms    String?           @default("NET_30")
+  creditLimit     Decimal           @default(0)
+  category        String?           @default("WHOLESALE")
+  openingBalance  Decimal           @default(0)
+  currentBalance  Decimal           @default(0)
+  isActive        Boolean           @default(true)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  company         Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  payments        CustomerPayment[]
+  dispatchNotes   DispatchNote[]
+  followUps       FollowUp[]
+  leads           Lead[]
+  quotations      Quotation[]
+  salesInvoices   SalesInvoice[]
+  salesOrders     SalesOrder[]
+
+  @@unique([companyId, customerCode])
+}
+
+model LeadFollowUp {
+  id                String    @id @default(uuid())
+  companyId         String
+  followUpNumber    String    @unique
+  leadId            String
+  scheduledDate     DateTime
+  scheduledTime     String
+  followUpType      String    @default("PHONE_CALL")
+  assignedToId      String?
+  purpose           String?
+  notes             String?
+  reminderBefore    String?   @default("NO_REMINDER")
+  status            String    @default("SCHEDULED")
+  completedAt       DateTime?
+  completedById     String?
+  discussionSummary String?
+  customerResponse  String?
+  nextAction        String?
+  createdById       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  assignedTo        User?     @relation("AssignedLeadFollowUps", fields: [assignedToId], references: [id])
+  lead              Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  company           Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, status])
+  @@index([leadId])
+  @@index([scheduledDate])
+}
+
+model LeadActivity {
+  id              String   @id @default(uuid())
+  leadId          String
+  activityType    String
+  oldValue        String?
+  newValue        String?
+  description     String
+  performedById   String?
+  performedByName String?
+  createdAt       DateTime @default(now())
+  lead            Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([leadId])
+  @@index([createdAt])
+}
+
+model FollowUp {
+  id               String    @id @default(uuid())
+  leadId           String?
+  customerId       String?
+  userId           String
+  followUpDate     DateTime
+  type             String    @default("CALL")
+  status           String    @default("PENDING")
+  notes            String
+  nextFollowUpDate DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  customer         Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  lead             Lead?     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+}
+
+model Quotation {
+  id                 String          @id @default(uuid())
+  companyId          String
+  quotationNumber    String          @unique
+  quotationDate      DateTime        @default(now())
+  customerId         String?
+  leadId             String?
+  validUntil         DateTime
+  subTotal           Decimal         @default(0)
+  discountAmount     Decimal         @default(0)
+  taxAmount          Decimal         @default(0)
+  totalAmount        Decimal         @default(0)
+  status             String          @default("DRAFT")
+  termsAndConditions String?
+  notes              String?
+  createdBy          String?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  lead               Lead?           @relation(fields: [leadId], references: [id])
+  customer           Customer?       @relation(fields: [customerId], references: [id])
+  company            Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items              QuotationItem[]
+  salesOrders        SalesOrder[]
+}
+
+model QuotationItem {
+  id              String    @id @default(uuid())
+  quotationId     String
+  itemId          String
+  description     String?
+  quantity        Decimal
+  unit            String
+  unitRate        Decimal
+  discountPercent Decimal   @default(0)
+  taxRate         Decimal   @default(18)
+  taxAmount       Decimal   @default(0)
+  totalAmount     Decimal
+  item            Item      @relation(fields: [itemId], references: [id])
+  quotation       Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+}
+
+model SalesOrder {
+  id                    String            @id @default(uuid())
+  companyId             String
+  orderNumber           String            @unique
+  orderDate             DateTime          @default(now())
+  customerId            String
+  quotationId           String?
+  leadId                String?
+  deliveryDate          DateTime
+  subTotal              Decimal           @default(0)
+  discountAmount        Decimal           @default(0)
+  overallDiscount       Decimal           @default(0)
+  taxableAmount         Decimal           @default(0)
+  taxAmount             Decimal           @default(0)
+  cgstAmount            Decimal           @default(0)
+  sgstAmount            Decimal           @default(0)
+  igstAmount            Decimal           @default(0)
+  otherCharges          Decimal           @default(0)
+  freightCharges        Decimal           @default(0)
+  packagingCharges      Decimal           @default(0)
+  roundOff              Decimal           @default(0)
+  grandTotal            Decimal           @default(0)
+  status                String            @default("NEW")
+  paymentStatus         String            @default("UNPAID")
+  advancePercentage     Decimal           @default(0)
+  advanceAmount         Decimal           @default(0)
+  paidAmount            Decimal           @default(0)
+  remainingAmount       Decimal           @default(0)
+  creditPeriod          Int?
+  paymentTerms          String?
+  deliveryTerms         String?
+  freightTerms          String?
+  warrantyTerms         String?
+  specialInstructions   String?
+  billingAddress        String?
+  shippingAddress       String?
+  deliveryLocation      String?
+  deliveryContactPerson String?
+  deliveryContactPhone  String?
+  priority              String            @default("MEDIUM")
+  remarks               String?
+  internalRemarks       String?
+  customerRemarks       String?
+  assignedToId          String?
+  createdById           String?
+  approvedById          String?
+  approvedAt            DateTime?
+  rejectedById          String?
+  rejectedAt            DateTime?
+  rejectionReason       String?
+  cancelledById         String?
+  cancelledAt           DateTime?
+  cancellationReason    String?
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  dispatchNotes         DispatchNote[]
+  convertedFromLeads    Lead[]            @relation("LeadOrder")
+  activities            OrderActivity[]
+  documents             OrderDocument[]
+  productionOrders      ProductionOrder[]
+  invoices              SalesInvoice[]
+  approvedBy            User?             @relation("ApprovedSalesOrders", fields: [approvedById], references: [id])
+  createdBy             User?             @relation("CreatedSalesOrders", fields: [createdById], references: [id])
+  assignedTo            User?             @relation("AssignedSalesOrders", fields: [assignedToId], references: [id])
+  lead                  Lead?             @relation("OrderSourceLead", fields: [leadId], references: [id])
+  quotation             Quotation?        @relation(fields: [quotationId], references: [id])
+  customer              Customer          @relation(fields: [customerId], references: [id])
+  company               Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items                 SalesOrderItem[]
+
+  @@index([companyId, status])
+  @@index([customerId])
+  @@index([leadId])
+  @@index([orderDate])
+  @@index([assignedToId])
+  @@index([deliveryDate])
+}
+
+model SalesOrderItem {
+  id                  String     @id @default(uuid())
+  salesOrderId        String
+  itemId              String?
+  productId           String?
+  productCodeSnapshot String?
+  productNameSnapshot String?
+  quantity            Decimal
+  allocatedQuantity   Decimal    @default(0)
+  dispatchedQuantity  Decimal    @default(0)
+  unit                String
+  unitRate            Decimal
+  discountPercent     Decimal    @default(0)
+  discountAmount      Decimal    @default(0)
+  taxRate             Decimal    @default(18)
+  taxableAmount       Decimal    @default(0)
+  taxAmount           Decimal    @default(0)
+  totalAmount         Decimal
+  remarks             String?
+  product             Product?   @relation(fields: [productId], references: [id])
+  item                Item?      @relation(fields: [itemId], references: [id])
+  salesOrder          SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+
+  @@index([salesOrderId])
+  @@index([productId])
+}
+
+model OrderActivity {
+  id              String     @id @default(uuid())
+  orderId         String
+  activityType    String
+  description     String
+  oldValue        String?
+  newValue        String?
+  performedById   String?
+  performedByName String?
+  createdAt       DateTime   @default(now())
+  order           SalesOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([createdAt])
+}
+
+model OrderDocument {
+  id             String     @id @default(uuid())
+  orderId        String
+  documentType   String     @default("OTHER")
+  fileName       String
+  originalName   String
+  filePath       String
+  fileType       String
+  fileSize       Int?
+  uploadedById   String?
+  uploadedByName String?
+  createdAt      DateTime   @default(now())
+  order          SalesOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+model SalesInvoice {
+  id            String             @id @default(uuid())
+  companyId     String
+  invoiceNumber String             @unique
+  invoiceDate   DateTime           @default(now())
+  dueDate       DateTime
+  salesOrderId  String?
+  customerId    String
+  subTotal      Decimal            @default(0)
+  taxableAmount Decimal            @default(0)
+  cgstAmount    Decimal            @default(0)
+  sgstAmount    Decimal            @default(0)
+  igstAmount    Decimal            @default(0)
+  totalTax      Decimal            @default(0)
+  grandTotal    Decimal            @default(0)
+  paidAmount    Decimal            @default(0)
+  balanceAmount Decimal            @default(0)
+  paymentStatus String             @default("UNPAID")
+  status        String             @default("POSTED")
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  payments      CustomerPayment[]
+  customer      Customer           @relation(fields: [customerId], references: [id])
+  salesOrder    SalesOrder?        @relation(fields: [salesOrderId], references: [id])
+  company       Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items         SalesInvoiceItem[]
+}
+
+model SalesInvoiceItem {
+  id             String       @id @default(uuid())
+  invoiceId      String
+  itemId         String
+  quantity       Decimal
+  unitRate       Decimal
+  discountAmount Decimal      @default(0)
+  hsnCode        String?
+  gstRate        Decimal      @default(18)
+  cgstAmount     Decimal      @default(0)
+  sgstAmount     Decimal      @default(0)
+  igstAmount     Decimal      @default(0)
+  totalAmount    Decimal
+  item           Item         @relation(fields: [itemId], references: [id])
+  invoice        SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+}
+
+model CustomerPayment {
+  id              String        @id @default(uuid())
+  companyId       String
+  paymentNumber   String        @unique
+  paymentDate     DateTime      @default(now())
+  customerId      String
+  invoiceId       String?
+  amount          Decimal
+  paymentMode     String        @default("BANK_TRANSFER")
+  referenceNumber String?
+  notes           String?
+  createdAt       DateTime      @default(now())
+  invoice         SalesInvoice? @relation(fields: [invoiceId], references: [id])
+  customer        Customer      @relation(fields: [customerId], references: [id])
+  company         Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model Supplier {
+  id                String             @id @default(uuid())
+  companyId         String
+  supplierCode      String
+  vendorCode        String?
+  name              String
+  vendorType        String?            @default("MANUFACTURER")
+  vendorCategory    String?            @default("RAW_MATERIAL")
+  contactPerson     String?
+  designation       String?
+  phone             String
+  whatsapp          String?
+  email             String?
+  website           String?
+  address           String
+  country           String?            @default("India")
+  state             String
+  city              String?
+  pincode           String?
+  shippingAddress   String?
+  gstin             String?
+  pan               String?
+  msmeNumber        String?
+  businessType      String?            @default("PVT_LTD")
+  paymentTerms      String?            @default("NET_30")
+  creditPeriod      Int?               @default(30)
+  bankName          String?
+  accountHolderName String?
+  bankAccountNumber String?
+  bankIfsc          String?
+  bankBranch        String?
+  rating            Decimal?           @default(5.0)
+  notes             String?
+  status            String             @default("ACTIVE")
+  openingBalance    Decimal            @default(0)
+  currentBalance    Decimal            @default(0)
+  isActive          Boolean            @default(true)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  grns              GRN[]
+  purchaseOrders    PurchaseOrder[]
+  PurchaseReturn    PurchaseReturn[]
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  VendorActivity    VendorActivity[]
+  VendorProduct     VendorProduct[]
+  VendorSettlement  VendorSettlement[]
+
+  @@unique([companyId, supplierCode])
+  @@index([companyId, status])
+  @@index([companyId, phone])
+}
+
+model VendorProduct {
+  id                  String                      @id @default(uuid())
+  companyId           String
+  supplierId          String
+  productId           String?
+  itemId              String?
+  productName         String
+  productCode         String
+  vendorProductCode   String?
+  purchaseUnit        String                      @default("KG")
+  purchasePrice       Decimal                     @default(0)
+  previousPrice       Decimal?
+  lastPriceChangeDate DateTime?
+  currency            String                      @default("INR")
+  gstRate             Decimal                     @default(18)
+  minOrderQty         Decimal                     @default(1)
+  maxOrderQty         Decimal?
+  reorderSuggestion   Decimal?
+  leadTimeDays        Int                         @default(7)
+  priceValidFrom      DateTime?
+  priceValidUntil     DateTime?
+  paymentTerms        String?
+  remarks             String?
+  status              String                      @default("ACTIVE")
+  createdAt           DateTime                    @default(now())
+  updatedAt           DateTime                    @updatedAt
+  item                Item?                       @relation(fields: [itemId], references: [id])
+  Product             Product?                    @relation(fields: [productId], references: [id])
+  Supplier            Supplier                    @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  company             Company                     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  priceHistory        VendorProductPriceHistory[]
+
+  @@unique([supplierId, productName])
+  @@index([supplierId])
+  @@index([companyId, status])
+}
+
+model VendorProductPriceHistory {
+  id              String        @id @default(uuid())
+  vendorProductId String
+  price           Decimal
+  previousPrice   Decimal?
+  changeDate      DateTime      @default(now())
+  changedById     String?
+  remarks         String?
+  createdAt       DateTime      @default(now())
+  vendorProduct   VendorProduct @relation(fields: [vendorProductId], references: [id], onDelete: Cascade)
+
+  @@index([vendorProductId])
+}
+
+model PurchaseRequisition {
+  id                String                    @id @default(uuid())
+  companyId         String
+  prNumber          String                    @unique
+  departmentId      String?
+  requestDate       DateTime                  @default(now())
+  requiredByDate    DateTime
+  requestedById     String?
+  preferredVendorId String?
+  priority          String                    @default("MEDIUM")
+  reason            String?
+  remarks           String?
+  status            String                    @default("SUBMITTED")
+  approvedById      String?
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
+  purchaseOrders    PurchaseOrder[]
+  department        Department?               @relation(fields: [departmentId], references: [id])
+  company           Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items             PurchaseRequisitionItem[]
+
+  @@index([companyId, status])
+}
+
+model PurchaseRequisitionItem {
+  id            String              @id @default(uuid())
+  prId          String
+  itemId        String?
+  productId     String?
+  productName   String?
+  productCode   String?
+  quantity      Decimal
+  unit          String
+  estimatedRate Decimal             @default(0)
+  requiredDate  DateTime?
+  status        String              @default("PENDING")
+  notes         String?
+  item          Item?               @relation(fields: [itemId], references: [id])
+  pr            PurchaseRequisition @relation(fields: [prId], references: [id], onDelete: Cascade)
+
+  @@index([prId])
+}
+
+model PurchaseOrder {
+  id                  String               @id @default(uuid())
+  companyId           String
+  poNumber            String               @unique
+  poDate              DateTime             @default(now())
+  supplierId          String
+  prId                String?
+  deliveryDate        DateTime
+  vendorQuotationRef  String?
+  billingAddress      String?
+  deliveryAddress     String?
+  shippingMethod      String?
+  deliveryTerms       String?
+  specialInstructions String?
+  internalRemarks     String?
+  subTotal            Decimal              @default(0)
+  discountAmount      Decimal              @default(0)
+  taxableAmount       Decimal              @default(0)
+  taxAmount           Decimal              @default(0)
+  cgstAmount          Decimal              @default(0)
+  sgstAmount          Decimal              @default(0)
+  igstAmount          Decimal              @default(0)
+  freightCharges      Decimal              @default(0)
+  otherCharges        Decimal              @default(0)
+  roundOff            Decimal              @default(0)
+  grandTotal          Decimal              @default(0)
+  status              String               @default("APPROVED")
+  paymentTerms        String?
+  createdById         String?
+  approvedById        String?
+  approvedAt          DateTime?
+  rejectedById        String?
+  rejectedAt          DateTime?
+  rejectionReason     String?
+  cancelledById       String?
+  cancelledAt         DateTime?
+  cancellationReason  String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  grns                GRN[]
+  pr                  PurchaseRequisition? @relation(fields: [prId], references: [id])
+  supplier            Supplier             @relation(fields: [supplierId], references: [id])
+  company             Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items               PurchaseOrderItem[]
+  purchaseReturns     PurchaseReturn[]
+  VendorSettlement    VendorSettlement[]
+
+  @@index([companyId, status])
+  @@index([supplierId])
+  @@index([poDate])
+}
+
+model PurchaseOrderItem {
+  id                   String        @id @default(uuid())
+  poId                 String
+  itemId               String?
+  productId            String?
+  productName          String?
+  productCode          String?
+  vendorProductCode    String?
+  quantity             Decimal
+  receivedQuantity     Decimal       @default(0)
+  unit                 String
+  unitRate             Decimal
+  discountPercent      Decimal       @default(0)
+  taxableAmount        Decimal       @default(0)
+  taxRate              Decimal       @default(18)
+  taxAmount            Decimal       @default(0)
+  cgstRate             Decimal       @default(9)
+  cgstAmount           Decimal       @default(0)
+  sgstRate             Decimal       @default(9)
+  sgstAmount           Decimal       @default(0)
+  igstRate             Decimal       @default(0)
+  igstAmount           Decimal       @default(0)
+  totalAmount          Decimal
+  expectedDeliveryDate DateTime?
+  remarks              String?
+  grnItems             GRNItem[]
+  item                 Item?         @relation(fields: [itemId], references: [id])
+  po                   PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+
+  @@index([poId])
+}
+
+model GRN {
+  id              String           @id @default(uuid())
+  companyId       String
+  grnNumber       String           @unique
+  grnDate         DateTime         @default(now())
+  purchaseOrderId String
+  supplierId      String
+  warehouseId     String
+  challanNumber   String?
+  challanDate     DateTime?
+  vehicleNumber   String?
+  status          String           @default("APPROVED")
+  qcStatus        String           @default("PENDING")
+  inspectedById   String?
+  inspectedAt     DateTime?
+  approvedById    String?
+  approvedAt      DateTime?
+  notes           String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  warehouse       Warehouse        @relation(fields: [warehouseId], references: [id])
+  supplier        Supplier         @relation(fields: [supplierId], references: [id])
+  purchaseOrder   PurchaseOrder    @relation(fields: [purchaseOrderId], references: [id])
+  company         Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items           GRNItem[]
+  purchaseReturns PurchaseReturn[]
+
+  @@index([companyId, status])
+  @@index([purchaseOrderId])
+  @@index([supplierId])
+}
+
+model GRNItem {
+  id                 String             @id @default(uuid())
+  grnId              String
+  itemId             String?
+  productId          String?
+  productName        String?
+  poItemId           String?
+  receivedQuantity   Decimal
+  acceptedQuantity   Decimal
+  rejectedQuantity   Decimal            @default(0)
+  damagedQuantity    Decimal            @default(0)
+  quarantineQuantity Decimal            @default(0)
+  unit               String
+  unitRate           Decimal
+  batchNumber        String
+  manufacturingDate  DateTime?
+  expiryDate         DateTime?
+  storageLocation    String?
+  qcStatus           String             @default("PENDING")
+  rejectionReason    String?
+  remarks            String?
+  poItem             PurchaseOrderItem? @relation(fields: [poItemId], references: [id])
+  item               Item?              @relation(fields: [itemId], references: [id])
+  grn                GRN                @relation(fields: [grnId], references: [id], onDelete: Cascade)
+
+  @@index([grnId])
+}
+
+model PurchaseReturn {
+  id                   String               @id @default(uuid())
+  companyId            String
+  returnNumber         String               @unique
+  supplierId           String
+  purchaseOrderId      String?
+  grnId                String?
+  returnDate           DateTime             @default(now())
+  returnReason         String
+  returnType           String               @default("REJECTED_ON_RECEIPT")
+  conditionOfMaterial  String?
+  returnMethod         String?
+  totalReturnValue     Decimal              @default(0)
+  status               String               @default("DRAFT")
+  refundStatus         String               @default("PENDING")
+  refundExpectedAmount Decimal              @default(0)
+  refundReceivedAmount Decimal              @default(0)
+  dispatchedAt         DateTime?
+  dispatchedById       String?
+  trackingNumber       String?
+  remarks              String?
+  createdById          String?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  grn                  GRN?                 @relation(fields: [grnId], references: [id])
+  purchaseOrder        PurchaseOrder?       @relation(fields: [purchaseOrderId], references: [id])
+  Supplier             Supplier             @relation(fields: [supplierId], references: [id])
+  company              Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items                PurchaseReturnItem[]
+  VendorSettlement     VendorSettlement[]
+
+  @@index([returnDate])
+  @@index([supplierId])
+  @@index([companyId, status])
+}
+
+model PurchaseReturnItem {
+  id             String         @id @default(uuid())
+  returnId       String
+  itemId         String?
+  productId      String?
+  productName    String
+  productCode    String
+  batchNumber    String?
+  returnQuantity Decimal
+  unit           String
+  unitRate       Decimal
+  totalAmount    Decimal
+  taxRate        Decimal        @default(0)
+  taxAmount      Decimal        @default(0)
+  grandTotal     Decimal        @default(0)
+  returnReason   String?
+  remarks        String?
+  purchaseReturn PurchaseReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+
+  @@index([returnId])
+}
+
+model VendorActivity {
+  id            String   @id @default(uuid())
+  companyId     String
+  supplierId    String
+  action        String
+  description   String
+  performedById String?
+  metadata      String?
+  createdAt     DateTime @default(now())
+  Supplier      Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  Company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([supplierId])
+}
+
+model ItemCategory {
+  id          String   @id @default(uuid())
+  companyId   String
+  name        String
+  code        String
+  description String?
+  createdAt   DateTime @default(now())
+  items       Item[]
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, code])
+}
+
+model Item {
+  id                 String                    @id @default(uuid())
+  companyId          String
+  itemCode           String
+  name               String
+  description        String?
+  itemType           String                    @default("RAW_MATERIAL")
+  categoryId         String
+  unit               String                    @default("NOS")
+  hsnCode            String?
+  gstRate            Decimal                   @default(18)
+  purchasePrice      Decimal                   @default(0)
+  sellingPrice       Decimal                   @default(0)
+  standardCost       Decimal                   @default(0)
+  minStockLevel      Decimal                   @default(10)
+  reorderPoint       Decimal                   @default(20)
+  maxStockLevel      Decimal?
+  barcode            String?
+  trackBatch         Boolean                   @default(true)
+  trackExpiry        Boolean                   @default(false)
+  isActive           Boolean                   @default(true)
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+  bomsAsFinished     BOM[]                     @relation("FinishedGood")
+  bomItems           BOMItem[]
+  dispatchItems      DispatchItem[]
+  grnItems           GRNItem[]
+  category           ItemCategory              @relation(fields: [categoryId], references: [id])
+  company            Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  materialIssueItems MaterialIssueItem[]
+  productionOrders   ProductionOrder[]
+  poItems            PurchaseOrderItem[]
+  prItems            PurchaseRequisitionItem[]
+  qualityInspections QualityInspection[]
+  quotationItems     QuotationItem[]
+  invoiceItems       SalesInvoiceItem[]
+  salesOrderItems    SalesOrderItem[]
+  batches            StockBatch[]
+  stockTransactions  StockTransaction[]
+  vendorProducts     VendorProduct[]
+
+  @@unique([companyId, itemCode])
+}
+
+model Warehouse {
+  id                String             @id @default(uuid())
+  companyId         String
+  branchId          String?
+  name              String
+  code              String
+  address           String
+  isDefault         Boolean            @default(false)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  dispatchNotes     DispatchNote[]
+  grns              GRN[]
+  materialIssues    MaterialIssue[]
+  productionOrders  ProductionOrder[]
+  batches           StockBatch[]
+  stockTransactions StockTransaction[]
+  branch            Branch?            @relation(fields: [branchId], references: [id])
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, code])
+}
+
+model StockBatch {
+  id                 String              @id @default(uuid())
+  companyId          String
+  itemId             String
+  warehouseId        String
+  batchNumber        String
+  quantity           Decimal             @default(0)
+  allocatedQuantity  Decimal             @default(0)
+  costPerUnit        Decimal             @default(0)
+  manufacturingDate  DateTime?
+  expiryDate         DateTime?
+  isDepleted         Boolean             @default(false)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  dispatchItems      DispatchItem[]
+  materialIssueItems MaterialIssueItem[]
+  warehouse          Warehouse           @relation(fields: [warehouseId], references: [id])
+  item               Item                @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  company            Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  stockTransactions  StockTransaction[]
+
+  @@unique([companyId, itemId, warehouseId, batchNumber])
+}
+
+model StockTransaction {
+  id              String      @id @default(uuid())
+  companyId       String
+  itemId          String
+  warehouseId     String
+  batchId         String?
+  transactionType String
+  referenceType   String
+  referenceId     String
+  quantity        Decimal
+  balanceAfter    Decimal
+  unitCost        Decimal     @default(0)
+  totalCost       Decimal     @default(0)
+  notes           String?
+  createdAt       DateTime    @default(now())
+  createdBy       String?
+  batch           StockBatch? @relation(fields: [batchId], references: [id])
+  warehouse       Warehouse   @relation(fields: [warehouseId], references: [id])
+  item            Item        @relation(fields: [itemId], references: [id])
+  company         Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model BOM {
+  id               String            @id @default(uuid())
+  companyId        String
+  bomCode          String            @unique
+  name             String
+  finishedItemId   String
+  version          String            @default("v1.0")
+  yieldQuantity    Decimal           @default(1)
+  unit             String
+  standardCost     Decimal           @default(0)
+  effectiveFrom    DateTime          @default(now())
+  effectiveTo      DateTime?
+  isActive         Boolean           @default(true)
+  notes            String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  finishedItem     Item              @relation("FinishedGood", fields: [finishedItemId], references: [id])
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items            BOMItem[]
+  productionOrders ProductionOrder[]
+}
+
+model BOMItem {
+  id             String  @id @default(uuid())
+  bomId          String
+  rawItemId      String
+  quantity       Decimal
+  unit           String
+  wastagePercent Decimal @default(0)
+  standardCost   Decimal @default(0)
+  rawItem        Item    @relation(fields: [rawItemId], references: [id])
+  bom            BOM     @relation(fields: [bomId], references: [id], onDelete: Cascade)
+}
+
+model ProductionPlan {
+  id               String            @id @default(uuid())
+  companyId        String
+  planCode         String            @unique
+  startDate        DateTime
+  endDate          DateTime
+  status           String            @default("CONFIRMED")
+  createdAt        DateTime          @default(now())
+  productionOrders ProductionOrder[]
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model ProductionOrder {
+  id                String            @id @default(uuid())
+  companyId         String
+  orderNumber       String            @unique
+  bomId             String
+  finishedItemId    String
+  salesOrderId      String?
+  planId            String?
+  plannedQuantity   Decimal
+  completedQuantity Decimal           @default(0)
+  rejectedQuantity  Decimal           @default(0)
+  warehouseId       String
+  startDate         DateTime
+  targetDate        DateTime
+  actualEndDate     DateTime?
+  status            String            @default("PLANNED")
+  supervisorName    String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  materialIssues    MaterialIssue[]
+  productionCost    ProductionCost?
+  productionEntries ProductionEntry[]
+  warehouse         Warehouse         @relation(fields: [warehouseId], references: [id])
+  plan              ProductionPlan?   @relation(fields: [planId], references: [id])
+  salesOrder        SalesOrder?       @relation(fields: [salesOrderId], references: [id])
+  finishedItem      Item              @relation(fields: [finishedItemId], references: [id])
+  bom               BOM               @relation(fields: [bomId], references: [id])
+  company           Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model MaterialIssue {
+  id                String              @id @default(uuid())
+  companyId         String
+  issueNumber       String              @unique
+  productionOrderId String
+  issueDate         DateTime            @default(now())
+  warehouseId       String
+  status            String              @default("ISSUED")
+  issuedById        String?
+  createdAt         DateTime            @default(now())
+  warehouse         Warehouse           @relation(fields: [warehouseId], references: [id])
+  productionOrder   ProductionOrder     @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
+  company           Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items             MaterialIssueItem[]
+}
+
+model MaterialIssueItem {
+  id                     String        @id @default(uuid())
+  materialIssueId        String
+  itemId                 String
+  batchId                String?
+  requiredQuantity       Decimal
+  issuedQuantity         Decimal
+  returnedQuantity       Decimal       @default(0)
+  actualConsumedQuantity Decimal
+  unitCost               Decimal       @default(0)
+  batch                  StockBatch?   @relation(fields: [batchId], references: [id])
+  item                   Item          @relation(fields: [itemId], references: [id])
+  materialIssue          MaterialIssue @relation(fields: [materialIssueId], references: [id], onDelete: Cascade)
+}
+
+model ProductionEntry {
+  id                String          @id @default(uuid())
+  productionOrderId String
+  batchNumber       String
+  actualQuantity    Decimal
+  wastageQuantity   Decimal         @default(0)
+  rejectionQuantity Decimal         @default(0)
+  startTime         DateTime
+  endTime           DateTime
+  operatorName      String?
+  machineNumber     String?
+  notes             String?
+  createdAt         DateTime        @default(now())
+  productionOrder   ProductionOrder @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
+}
+
+model ProductionCost {
+  id                  String          @id @default(uuid())
+  productionOrderId   String          @unique
+  rawMaterialCost     Decimal         @default(0)
+  packingMaterialCost Decimal         @default(0)
+  labourCost          Decimal         @default(0)
+  powerCost           Decimal         @default(0)
+  overheadCost        Decimal         @default(0)
+  totalProductionCost Decimal         @default(0)
+  costPerUnit         Decimal         @default(0)
+  createdAt           DateTime        @default(now())
+  productionOrder     ProductionOrder @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
+}
+
+model QualityInspection {
+  id                   String   @id @default(uuid())
+  companyId            String
+  inspectionNumber     String   @unique
+  referenceType        String
+  referenceId          String
+  itemId               String
+  batchNumber          String?
+  sampleSize           Decimal
+  acceptedQuantity     Decimal
+  rejectedQuantity     Decimal  @default(0)
+  status               String   @default("PASSED")
+  inspectionParameters String?
+  inspectedById        String?
+  remarks              String?
+  createdAt            DateTime @default(now())
+  item                 Item     @relation(fields: [itemId], references: [id])
+  company              Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model DispatchNote {
+  id              String         @id @default(uuid())
+  companyId       String
+  dispatchNumber  String         @unique
+  dispatchDate    DateTime       @default(now())
+  salesOrderId    String
+  customerId      String
+  warehouseId     String
+  challanNumber   String?
+  vehicleNumber   String?
+  transporterName String?
+  lrNumber        String?
+  ewayBillNumber  String?
+  status          String         @default("DISPATCHED")
+  dispatchedById  String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  items           DispatchItem[]
+  warehouse       Warehouse      @relation(fields: [warehouseId], references: [id])
+  customer        Customer       @relation(fields: [customerId], references: [id])
+  salesOrder      SalesOrder     @relation(fields: [salesOrderId], references: [id])
+  company         Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model DispatchItem {
+  id                 String       @id @default(uuid())
+  dispatchNoteId     String
+  itemId             String
+  batchId            String?
+  orderQuantity      Decimal
+  dispatchedQuantity Decimal
+  deliveredQuantity  Decimal      @default(0)
+  batch              StockBatch?  @relation(fields: [batchId], references: [id])
+  item               Item         @relation(fields: [itemId], references: [id])
+  dispatchNote       DispatchNote @relation(fields: [dispatchNoteId], references: [id], onDelete: Cascade)
+}
+
+model Account {
+  id             String             @id @default(uuid())
+  companyId      String
+  accountCode    String
+  name           String
+  accountType    String
+  category       String
+  currentBalance Decimal            @default(0)
+  isReconciled   Boolean            @default(true)
+  isActive       Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  company        Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  journalLines   JournalEntryLine[]
+
+  @@unique([companyId, accountCode])
+}
+
+model JournalEntry {
+  id            String             @id @default(uuid())
+  companyId     String
+  entryNumber   String             @unique
+  entryDate     DateTime           @default(now())
+  referenceType String
+  referenceId   String?
+  narration     String
+  isPosted      Boolean            @default(true)
+  createdAt     DateTime           @default(now())
+  company       Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lines         JournalEntryLine[]
+}
+
+model JournalEntryLine {
+  id             String       @id @default(uuid())
+  journalEntryId String
+  accountId      String
+  debit          Decimal      @default(0)
+  credit         Decimal      @default(0)
+  description    String?
+  account        Account      @relation(fields: [accountId], references: [id])
+  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+}
+
+model PaymentVoucher {
+  id            String   @id @default(uuid())
+  companyId     String
+  voucherNumber String   @unique
+  voucherDate   DateTime @default(now())
+  partyType     String
+  partyId       String?
+  partyName     String
+  amount        Decimal
+  paymentMode   String   @default("BANK_TRANSFER")
+  referenceNo   String?
+  narration     String
+  createdAt     DateTime @default(now())
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model ReceiptVoucher {
+  id            String   @id @default(uuid())
+  companyId     String
+  voucherNumber String   @unique
+  voucherDate   DateTime @default(now())
+  partyType     String
+  partyId       String?
+  partyName     String
+  amount        Decimal
+  paymentMode   String   @default("BANK_TRANSFER")
+  referenceNo   String?
+  narration     String
+  createdAt     DateTime @default(now())
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model Employee {
+  id           String       @id @default(uuid())
+  companyId    String
+  employeeCode String
+  firstName    String
+  lastName     String
+  email        String?
+  phone        String
+  departmentId String
+  designation  String
+  joiningDate  DateTime
+  basicSalary  Decimal      @default(30000)
+  hra          Decimal      @default(12000)
+  conveyance   Decimal      @default(3000)
+  allowances   Decimal      @default(5000)
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  attendance   Attendance[]
+  department   Department   @relation(fields: [departmentId], references: [id])
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  leaves       Leave[]
+  user         User?
+
+  @@unique([companyId, employeeCode])
+}
+
+model Attendance {
+  id         String    @id @default(uuid())
+  employeeId String
+  date       DateTime
+  checkIn    DateTime?
+  checkOut   DateTime?
+  status     String    @default("PRESENT")
+  createdAt  DateTime  @default(now())
+  employee   Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, date])
+}
+
+model Leave {
+  id           String   @id @default(uuid())
+  employeeId   String
+  leaveType    String   @default("CASUAL")
+  startDate    DateTime
+  endDate      DateTime
+  totalDays    Decimal  @default(1)
+  reason       String
+  status       String   @default("PENDING")
+  approvedById String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  employee     Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model Product {
+  id              String           @id @default(uuid())
+  companyId       String
+  productCode     String
+  productName     String
+  category        String
+  description     String?
+  baseUnit        String           @default("KG")
+  sellingPrice    Decimal          @default(0)
+  status          String           @default("ACTIVE")
+  createdById     String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  leadProducts    LeadProduct[]
+  createdBy       User?            @relation("CreatedProducts", fields: [createdById], references: [id])
+  company         Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  recipes         ProductRecipe[]
+  salesOrderItems SalesOrderItem[]
+  VendorProduct   VendorProduct[]
+
+  @@unique([companyId, productCode])
+  @@index([companyId, status])
+  @@index([companyId, category])
+}
+
+model ProductRecipe {
+  id            String              @id @default(uuid())
+  companyId     String
+  productId     String
+  recipeVersion Int                 @default(1)
+  baseQuantity  Decimal             @default(1.000)
+  baseUnit      String              @default("KG")
+  status        String              @default("ACTIVE")
+  remarks       String?
+  totalQuantity Decimal             @default(1.000)
+  createdById   String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  product       Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  company       Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items         ProductRecipeItem[]
+
+  @@unique([productId, recipeVersion])
+  @@index([companyId, status])
+  @@index([productId])
+}
+
+model RawMaterial {
+  id           String              @id @default(uuid())
+  companyId    String
+  materialCode String
+  name         String
+  category     String?             @default("Raw Materials")
+  unit         String              @default("KG")
+  standardCost Decimal             @default(0)
+  status       String              @default("ACTIVE")
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  recipeItems  ProductRecipeItem[]
+  company      Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, materialCode])
+  @@unique([companyId, name])
+  @@index([companyId, status])
+  @@index([companyId, category])
+}
+
+model ProductRecipeItem {
+  id            String        @id @default(uuid())
+  recipeId      String
+  rawMaterialId String
+  quantity      Decimal
+  unit          String        @default("KG")
+  remarks       String?
+  rawMaterial   RawMaterial   @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
+  recipe        ProductRecipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@index([recipeId])
+  @@index([rawMaterialId])
+}
+
+model LeadProduct {
+  id          String   @id @default(uuid())
+  leadId      String
+  productId   String
+  quantity    Decimal  @default(1)
+  unitPrice   Decimal  @default(0)
+  totalAmount Decimal  @default(0)
+  createdAt   DateTime @default(now())
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  lead        Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@unique([leadId, productId])
+  @@index([leadId])
+  @@index([productId])
+}
+
+model VendorSettlement {
+  id                   String         @id
+  companyId            String
+  settlementNumber     String         @unique
+  supplierId           String
+  purchaseReturnId     String
+  purchaseOrderId      String?
+  settlementType       String         @default("REFUND_BANK")
+  refundExpectedAmount Decimal        @default(0)
+  amount               Decimal        @default(0)
+  settlementDate       DateTime       @default(now())
+  paymentMethod        String?
+  bankRefNumber        String?
+  creditNoteNumber     String?
+  status               String         @default("COMPLETED")
+  remarks              String?
+  createdById          String?
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime
+  PurchaseOrder        PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
+  PurchaseReturn       PurchaseReturn @relation(fields: [purchaseReturnId], references: [id])
+  Supplier             Supplier       @relation(fields: [supplierId], references: [id])
+  Company              Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseReturnId])
+  @@index([companyId, supplierId])
+}
+
+model ExpenseCategory {
+  id          String    @id @default(uuid())
+  companyId   String
+  name        String
+  description String?
+  isDefault   Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  expenses    Expense[]
+
+  @@unique([companyId, name])
+  @@index([companyId])
+}
+
+model Expense {
+  id              String          @id @default(uuid())
+  companyId       String
+  expenseNumber   String          @unique
+  expenseDate     DateTime        @default(now())
+  categoryId      String
+  category        ExpenseCategory @relation(fields: [categoryId], references: [id])
+  title           String
+  description     String?
+  amount          Decimal         @default(0)
+  gstAmount       Decimal         @default(0)
+  totalAmount     Decimal         @default(0)
+  paymentMethod   String          @default("BANK_TRANSFER")
+  paidTo          String?
+  referenceNumber String?
+  attachmentUrl   String?
+  notes           String?
+  createdById     String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, expenseDate])
+  @@index([categoryId])
+}
