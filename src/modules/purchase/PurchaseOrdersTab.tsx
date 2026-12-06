@@ -90,6 +90,9 @@ export const PurchaseOrdersTab: React.FC<PurchaseOrdersTabProps> = ({ onNavigate
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['purchaseOrdersList'] });
+      queryClient.invalidateQueries({ queryKey: ['purchaseOrdersForGRN'] });
+      queryClient.invalidateQueries({ queryKey: ['orderShortages'] });
+      queryClient.invalidateQueries({ queryKey: ['stockShortageAlerts'] });
       queryClient.invalidateQueries({ queryKey: ['purchaseDashboardAnalytics'] });
       setCreateModalOpen(false);
       setFormData(initialFormState);
@@ -106,6 +109,9 @@ export const PurchaseOrdersTab: React.FC<PurchaseOrdersTabProps> = ({ onNavigate
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['purchaseOrdersList'] });
+      queryClient.invalidateQueries({ queryKey: ['purchaseOrdersForGRN'] });
+      queryClient.invalidateQueries({ queryKey: ['orderShortages'] });
+      queryClient.invalidateQueries({ queryKey: ['stockShortageAlerts'] });
       queryClient.invalidateQueries({ queryKey: ['purchaseDashboardAnalytics'] });
     },
     onError: (err: any) => {
@@ -130,10 +136,10 @@ export const PurchaseOrdersTab: React.FC<PurchaseOrdersTabProps> = ({ onNavigate
       ...updated[index],
       itemId,
       productName: itm?.name || '',
-      productCode: itm?.code || '',
+      productCode: itm?.itemCode || itm?.code || '',
       hsnCode: itm?.hsnCode || '8414',
-      unitPrice: itm?.standardCost ? Number(itm.standardCost) : 100,
-      unit: itm?.unit || 'PCS'
+      unitPrice: Number(itm?.purchasePrice || itm?.standardCost || 100),
+      unit: itm?.unit || 'KG'
     };
     setFormData({ ...formData, items: updated });
   };
@@ -284,7 +290,7 @@ export const PurchaseOrdersTab: React.FC<PurchaseOrdersTabProps> = ({ onNavigate
           >
             <option value="">All Vendors</option>
             {vendors.map((v: any) => (
-              <option key={v.id} value={v.id}>{v.name} ({v.code})</option>
+              <option key={v.id} value={v.id}>{v.name} ({v.supplierCode || v.code})</option>
             ))}
           </select>
         </div>
@@ -345,10 +351,12 @@ export const PurchaseOrdersTab: React.FC<PurchaseOrdersTabProps> = ({ onNavigate
                   </td>
                   <td className="py-2.5 px-3">
                     <div className="font-medium text-slate-900">{po.supplier?.name || 'Unknown Supplier'}</div>
-                    <div className="text-[10px] text-slate-400 font-mono">{po.supplier?.code}</div>
+                    <div className="text-[10px] text-slate-400 font-mono">{po.supplier?.supplierCode || po.supplier?.code}</div>
                   </td>
                   <td className="py-2.5 px-3 text-slate-600">
-                    {po.expectedDeliveryDate ? new Date(po.expectedDeliveryDate).toLocaleDateString() : '—'}
+                    {(po.deliveryDate || po.expectedDeliveryDate)
+                      ? new Date(po.deliveryDate || po.expectedDeliveryDate).toLocaleDateString()
+                      : '—'}
                   </td>
                   <td className="py-2.5 px-3 text-right font-medium text-slate-700">
                     {po.items?.length || 0} items
@@ -456,7 +464,7 @@ export const PurchaseOrdersTab: React.FC<PurchaseOrdersTabProps> = ({ onNavigate
                   >
                     <option value="">Select Vendor</option>
                     {vendors.map((v: any) => (
-                      <option key={v.id} value={v.id}>{v.name} ({v.code})</option>
+                      <option key={v.id} value={v.id}>{v.name} ({v.supplierCode || v.code})</option>
                     ))}
                   </select>
                 </div>
@@ -575,7 +583,7 @@ export const PurchaseOrdersTab: React.FC<PurchaseOrdersTabProps> = ({ onNavigate
                                 <option value="">Select Item / Raw Material</option>
                                 {items.map((item: any) => (
                                   <option key={item.id} value={item.id}>
-                                    {item.name} ({item.code})
+                                    {item.name} ({item.itemCode || item.code})
                                   </option>
                                 ))}
                               </select>
@@ -786,7 +794,9 @@ export const PurchaseOrdersTab: React.FC<PurchaseOrdersTabProps> = ({ onNavigate
                 <div>
                   <div className="text-[10px] text-slate-500 uppercase font-semibold">Delivery Date</div>
                   <div className="font-medium text-slate-800">
-                    {selectedPO.expectedDeliveryDate ? new Date(selectedPO.expectedDeliveryDate).toLocaleDateString() : 'N/A'}
+                    {(selectedPO.deliveryDate || selectedPO.expectedDeliveryDate)
+                      ? new Date(selectedPO.deliveryDate || selectedPO.expectedDeliveryDate).toLocaleDateString()
+                      : 'N/A'}
                   </div>
                 </div>
                 <div>
@@ -800,7 +810,7 @@ export const PurchaseOrdersTab: React.FC<PurchaseOrdersTabProps> = ({ onNavigate
                 <div className="font-semibold text-slate-700 uppercase text-[11px] mb-1">Supplier Details</div>
                 <div className="font-bold text-slate-900">{selectedPO.supplier?.name}</div>
                 <div className="text-slate-600">GSTIN: {selectedPO.supplier?.gstin || 'Unregistered'}</div>
-                <div className="text-slate-600">{selectedPO.supplier?.billingAddress || 'Address on file'}</div>
+                <div className="text-slate-600">{selectedPO.supplier?.address || selectedPO.supplier?.billingAddress || 'Address on file'}</div>
               </div>
 
               {/* Line Items */}
@@ -820,16 +830,16 @@ export const PurchaseOrdersTab: React.FC<PurchaseOrdersTabProps> = ({ onNavigate
                     {selectedPO.items?.map((item: any, i: number) => (
                       <tr key={i}>
                         <td className="py-2 px-3">
-                          <div className="font-medium text-slate-800">{item.item?.name || 'Raw Material Item'}</div>
-                          <div className="text-[10px] text-slate-400 font-mono">{item.item?.code}</div>
+                          <div className="font-medium text-slate-800">{item.productName || item.item?.name || 'Raw Material Item'}</div>
+                          <div className="text-[10px] text-slate-400 font-mono">{item.productCode || item.item?.itemCode || item.item?.code}</div>
                         </td>
                         <td className="py-2 px-3 text-right font-medium">
-                          {Number(item.orderedQuantity)} {item.unit || item.item?.unit}
+                          {Number(item.quantity ?? item.orderedQuantity ?? 0)} {item.unit || item.item?.unit}
                         </td>
                         <td className="py-2 px-3 text-right font-medium text-emerald-600">
                           {Number(item.receivedQuantity || 0)} {item.unit || item.item?.unit}
                         </td>
-                        <td className="py-2 px-3 text-right">₹{Number(item.unitPrice).toFixed(2)}</td>
+                        <td className="py-2 px-3 text-right">₹{Number(item.unitRate ?? item.unitPrice ?? 0).toFixed(2)}</td>
                         <td className="py-2 px-3 text-right">₹{Number(item.taxAmount || 0).toFixed(2)}</td>
                         <td className="py-2 px-3 text-right font-bold">₹{Number(item.totalAmount).toFixed(2)}</td>
                       </tr>

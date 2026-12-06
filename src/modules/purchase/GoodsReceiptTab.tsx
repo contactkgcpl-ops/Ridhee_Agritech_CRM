@@ -36,6 +36,7 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
   // Modal form state
   const [formData, setFormData] = useState({
     purchaseOrderId: '',
+    supplierId: '',
     warehouseId: '',
     challanNumber: '',
     challanDate: new Date().toISOString().split('T')[0],
@@ -90,6 +91,16 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
     }
   }, [navigationParams]);
 
+  // Auto-select default warehouse if warehouses loaded after opening GRN modal
+  useEffect(() => {
+    if (createModalOpen && !formData.warehouseId && warehouses.length > 0) {
+      const def = warehouses.find((w: any) => w.isDefault) || warehouses[0];
+      if (def?.id) {
+        setFormData((prev) => ({ ...prev, warehouseId: def.id }));
+      }
+    }
+  }, [createModalOpen, formData.warehouseId, warehouses]);
+
   // When a PO is selected in GRN creation
   const handleSelectPO = async (poId: string) => {
     try {
@@ -97,7 +108,8 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
       const po = res.data.data;
       if (!po) return;
 
-      const defaultWarehouseId = warehouses[0]?.id || '';
+      const defWh = warehouses.find((w: any) => w.isDefault) || warehouses[0];
+      const defaultWarehouseId = defWh?.id || '';
 
       const grnItems = (po.items || []).map((poItem: any) => {
         const ordered = Number(poItem.quantity ?? poItem.orderedQuantity) || 0;
@@ -118,6 +130,7 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
           expiryDate: '',
           rejectionReason: '',
           unitPrice: Number(poItem.unitRate ?? poItem.unitPrice) || 0,
+          unitRate: Number(poItem.unitRate ?? poItem.unitPrice) || 0,
           unit: poItem.unit || poItem.item?.unit || 'PCS'
         };
       });
@@ -125,7 +138,8 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
       setFormData(prev => ({
         ...prev,
         purchaseOrderId: poId,
-        warehouseId: defaultWarehouseId,
+        supplierId: po.supplierId || prev.supplierId,
+        warehouseId: defaultWarehouseId || prev.warehouseId,
         items: grnItems
       }));
     } catch (e: any) {
@@ -258,6 +272,7 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
           onClick={() => {
             setFormData({
               purchaseOrderId: '',
+              supplierId: '',
               warehouseId: warehouses[0]?.id || '',
               challanNumber: '',
               challanDate: new Date().toISOString().split('T')[0],
@@ -707,8 +722,8 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
                     {selectedGRN.items?.map((item: any, i: number) => (
                       <tr key={i}>
                         <td className="py-2 px-3">
-                          <div className="font-medium text-slate-800">{item.item?.name || 'Item'}</div>
-                          <div className="text-[10px] text-slate-400 font-mono">{item.item?.code}</div>
+                          <div className="font-medium text-slate-800">{item.productName || item.item?.name || 'Item'}</div>
+                          <div className="text-[10px] text-slate-400 font-mono">{item.productCode || item.item?.itemCode || item.item?.code}</div>
                         </td>
                         <td className="py-2 px-3 font-mono text-slate-600">
                           {item.batchNumber || '—'}

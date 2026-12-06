@@ -125,6 +125,7 @@ export const OrderRequirementsTab: React.FC<OrderRequirementsTabProps> = ({ onNa
     mutationFn: async (payload: any) => (await api.post('/purchase/orders', payload)).data,
     onSuccess: (res: any) => {
       queryClient.invalidateQueries({ queryKey: ['purchaseOrdersList'] });
+      queryClient.invalidateQueries({ queryKey: ['purchaseOrdersForGRN'] });
       queryClient.invalidateQueries({ queryKey: ['orderShortages'] });
       queryClient.invalidateQueries({ queryKey: ['stockShortageAlerts'] });
       queryClient.invalidateQueries({ queryKey: ['purchaseDashboardAnalytics'] });

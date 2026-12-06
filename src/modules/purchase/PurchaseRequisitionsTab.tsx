@@ -88,6 +88,9 @@ export const PurchaseRequisitionsTab: React.FC<PurchaseRequisitionsTabProps> = (
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['purchaseRequisitions'] });
       queryClient.invalidateQueries({ queryKey: ['purchaseOrdersList'] });
+      queryClient.invalidateQueries({ queryKey: ['purchaseOrdersForGRN'] });
+      queryClient.invalidateQueries({ queryKey: ['orderShortages'] });
+      queryClient.invalidateQueries({ queryKey: ['stockShortageAlerts'] });
       setConvertModalPR(null);
       alert('Requisition successfully converted to Purchase Order!');
       onNavigateTab('orders');

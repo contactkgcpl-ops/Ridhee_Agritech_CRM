@@ -270,7 +270,7 @@ export const PurchaseReturnsTab: React.FC<PurchaseReturnsTabProps> = ({ onNaviga
                   </td>
                   <td className="py-2.5 px-3">
                     <div className="font-medium text-slate-900">{ret.Supplier?.name}</div>
-                    <div className="text-[10px] text-slate-400 font-mono">{ret.Supplier?.code}</div>
+                    <div className="text-[10px] text-slate-400 font-mono">{ret.Supplier?.supplierCode || ret.Supplier?.code}</div>
                   </td>
                   <td className="py-2.5 px-3 text-slate-700">
                     {ret.reason}
@@ -361,7 +361,7 @@ export const PurchaseReturnsTab: React.FC<PurchaseReturnsTabProps> = ({ onNaviga
                   >
                     <option value="">Select Vendor</option>
                     {vendors.map((v: any) => (
-                      <option key={v.id} value={v.id}>{v.name} ({v.code})</option>
+                      <option key={v.id} value={v.id}>{v.name} ({v.supplierCode || v.code})</option>
                     ))}
                   </select>
                 </div>
@@ -440,7 +440,7 @@ export const PurchaseReturnsTab: React.FC<PurchaseReturnsTabProps> = ({ onNaviga
                             >
                               <option value="">Select Item</option>
                               {items.map((i: any) => (
-                                <option key={i.id} value={i.id}>{i.name} ({i.code})</option>
+                                <option key={i.id} value={i.id}>{i.name} ({i.itemCode || i.code})</option>
                               ))}
                             </select>
                           </td>
@@ -671,7 +671,7 @@ export const PurchaseReturnsTab: React.FC<PurchaseReturnsTabProps> = ({ onNaviga
               <div className="border border-slate-200 p-3">
                 <div className="font-semibold text-slate-700 uppercase text-[11px] mb-1">Vendor</div>
                 <div className="font-bold text-slate-900">{selectedReturn.Supplier?.name}</div>
-                <div className="text-slate-600">Reason: {selectedReturn.reason}</div>
+                <div className="text-slate-600">Reason: {selectedReturn.returnReason || selectedReturn.reason}</div>
               </div>
 
               {/* Items */}
@@ -688,10 +688,10 @@ export const PurchaseReturnsTab: React.FC<PurchaseReturnsTabProps> = ({ onNaviga
                   <tbody className="divide-y divide-slate-100">
                     {selectedReturn.items?.map((it: any, i: number) => (
                       <tr key={i}>
-                        <td className="py-2 px-3 font-medium text-slate-800">{it.item?.name || 'Returned Item'}</td>
-                        <td className="py-2 px-3 text-right font-medium">{Number(it.quantity)}</td>
-                        <td className="py-2 px-3 text-right">₹{Number(it.unitPrice).toFixed(2)}</td>
-                        <td className="py-2 px-3 text-right font-bold">₹{Number(it.totalAmount).toFixed(2)}</td>
+                        <td className="py-2 px-3 font-medium text-slate-800">{it.productName || it.item?.name || 'Returned Item'}</td>
+                        <td className="py-2 px-3 text-right font-medium">{Number(it.returnQuantity ?? it.quantity ?? 0)} {it.unit}</td>
+                        <td className="py-2 px-3 text-right">₹{Number(it.unitRate ?? it.unitPrice ?? 0).toFixed(2)}</td>
+                        <td className="py-2 px-3 text-right font-bold">₹{Number(it.grandTotal ?? it.totalAmount ?? 0).toFixed(2)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -702,7 +702,7 @@ export const PurchaseReturnsTab: React.FC<PurchaseReturnsTabProps> = ({ onNaviga
                 <div className="w-60 bg-slate-50 p-3 border border-slate-200 space-y-1 text-xs">
                   <div className="flex justify-between font-bold text-slate-900">
                     <span>Total Return Value:</span>
-                    <span>₹{Number(selectedReturn.totalAmount).toFixed(2)}</span>
+                    <span>₹{Number(selectedReturn.totalReturnValue ?? selectedReturn.totalAmount ?? 0).toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between text-emerald-700">
                     <span>Refund Received:</span>

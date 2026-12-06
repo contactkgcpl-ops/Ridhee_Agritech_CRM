@@ -223,7 +223,7 @@ export const VendorRefundsTab: React.FC<VendorRefundsTabProps> = ({ onNavigateTa
                     </td>
                     <td className="py-2.5 px-3">
                       <div className="font-medium text-slate-900">{ref.Supplier?.name}</div>
-                      <div className="text-[10px] text-slate-400 font-mono">{ref.Supplier?.code}</div>
+                      <div className="text-[10px] text-slate-400 font-mono">{ref.Supplier?.supplierCode || ref.Supplier?.code}</div>
                     </td>
                     <td className="py-2.5 px-3 font-mono text-slate-700">
                       {ref.PurchaseReturn?.returnNumber || 'Direct Settlement'}
@@ -276,7 +276,7 @@ export const VendorRefundsTab: React.FC<VendorRefundsTabProps> = ({ onNavigateTa
                 >
                   <option value="">Select Vendor</option>
                   {vendors.map((v: any) => (
-                    <option key={v.id} value={v.id}>{v.name} ({v.code})</option>
+                    <option key={v.id} value={v.id}>{v.name} ({v.supplierCode || v.code})</option>
                   ))}
                 </select>
               </div>
