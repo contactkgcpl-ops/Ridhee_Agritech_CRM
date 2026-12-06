@@ -69,6 +69,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
   };
 
   // Recipe Editing State (Single Final Recipe - No History/Versioning)
+  const [recipeEnabled, setRecipeEnabled] = useState(false);
   const [baseQuantity, setBaseQuantity] = useState<number>(1.0);
   const [baseUnit, setBaseUnit] = useState<string>('KG');
   const [recipeStatus, setRecipeStatus] = useState<'ACTIVE' | 'DRAFT' | 'INACTIVE'>('ACTIVE');
@@ -95,6 +96,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
         p.recipes?.find((r) => r.status === 'ACTIVE') || (p.recipes && p.recipes[0]);
 
       if (currentRecipe) {
+        setRecipeEnabled(true);
         setBaseQuantity(Number(currentRecipe.baseQuantity) || 1.0);
         setBaseUnit(currentRecipe.baseUnit || p.baseUnit || 'KG');
         setRecipeStatus(currentRecipe.status);
@@ -110,7 +112,8 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
           }))
         );
       } else {
-        // Initial empty row for new recipe
+        setRecipeEnabled(false);
+        // Initial empty row if user turns Recipe ON
         setRows([
           { rawMaterialId: '', unit: p.baseUnit === 'KG' ? 'KG' : 'PCS', quantity: '' }
         ]);
@@ -396,29 +399,53 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
             <div>
               <h2 className="text-base font-bold text-slate-900">Product Recipe (Bill of Materials)</h2>
               <p className="text-xs text-slate-500">
-                Default defined on a <span className="font-semibold text-slate-800">1 KG Finished Product</span> basis
+                {recipeEnabled ? (
+                  <>
+                    Default defined on a <span className="font-semibold text-slate-800">1 {baseUnit} Finished Product</span> basis
+                  </>
+                ) : (
+                  'Recipe formulation is turned OFF for this product. Turn ON to define ingredients.'
+                )}
               </p>
             </div>
           </div>
 
-          {/* Recipe Controls (Status) */}
+          {/* Recipe Controls (ON/OFF Toggle + Status) */}
           <div className="flex flex-wrap items-center gap-3">
-            {/* Recipe Status Toggle */}
-            <div className="flex items-center space-x-2 bg-white px-3 py-1.5 rounded-none border border-slate-300 shadow-2xs">
-              <span className="text-xs text-slate-600 font-medium">Status:</span>
-              <select
-                value={recipeStatus}
-                onChange={(e) => setRecipeStatus(e.target.value as any)}
-                className="text-xs font-semibold text-slate-800 bg-transparent border-0 focus:ring-0 cursor-pointer"
-              >
-                <option value="ACTIVE">ACTIVE</option>
-                <option value="DRAFT">DRAFT</option>
-                <option value="INACTIVE">INACTIVE</option>
-              </select>
+            <div className="flex items-center space-x-3 bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs">
+              <span className="text-xs font-semibold text-slate-700">
+                Recipe: <span className={recipeEnabled ? 'text-blue-600' : 'text-slate-400'}>{recipeEnabled ? 'ON' : 'OFF'}</span>
+              </span>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={recipeEnabled}
+                  onChange={(e) => setRecipeEnabled(e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-10 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
+              </label>
             </div>
+
+            {recipeEnabled && (
+              <div className="flex items-center space-x-2 bg-white px-3 py-1.5 rounded-none border border-slate-300 shadow-2xs">
+                <span className="text-xs text-slate-600 font-medium">Status:</span>
+                <select
+                  value={recipeStatus}
+                  onChange={(e) => setRecipeStatus(e.target.value as any)}
+                  className="text-xs font-semibold text-slate-800 bg-transparent border-0 focus:ring-0 cursor-pointer"
+                >
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="DRAFT">DRAFT</option>
+                  <option value="INACTIVE">INACTIVE</option>
+                </select>
+              </div>
+            )}
           </div>
         </div>
 
+        {recipeEnabled && (
+          <>
         {/* Recipe Configuration Bar (Base Finished Good Quantity) */}
         <div className="px-6 py-4 bg-blue-50/50 border-b border-blue-100 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center space-x-4">
@@ -702,6 +729,8 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
             </button>
           </div>
         </div>
+          </>
+        )}
       </div>
 
       {/* Edit Product Modal */}
