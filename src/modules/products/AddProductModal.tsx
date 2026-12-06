@@ -17,6 +17,7 @@ import {
 import { api } from '../../services/api';
 import { Product, RawMaterialItem } from './types';
 import { AddRawMaterialModal } from './AddRawMaterialModal';
+import { CategorySelector, PRODUCT_CATEGORIES, RAW_MATERIAL_CATEGORIES } from './CategorySelector';
 
 interface AddProductModalProps {
   isOpen: boolean;
@@ -42,17 +43,6 @@ const COMMON_UNITS = [
   { value: 'PCS', label: 'Piece (PCS)' },
   { value: 'BOX', label: 'Box (BOX)' },
   { value: 'BAG', label: 'Bag (BAG)' }
-];
-
-const COMMON_CATEGORIES = [
-  'Masala & Blends',
-  'Spices & Seasoning',
-  'Bakery & Confectionery',
-  'Food & Beverages',
-  'Agro & Grains',
-  'Chemicals & Solvents',
-  'Packaging Material',
-  'General'
 ];
 
 export const AddProductModal: React.FC<AddProductModalProps> = ({
@@ -509,12 +499,12 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Category
                 </label>
-                <input
-                  type="text"
+                <CategorySelector
                   value={rmCategory}
-                  onChange={(e) => setRmCategory(e.target.value)}
-                  placeholder="e.g. Spices, Grains, Raw Materials, Packaging"
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-none focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:border-emerald-600 transition-all"
+                  onChange={setRmCategory}
+                  options={RAW_MATERIAL_CATEGORIES}
+                  accentColor="emerald"
+                  placeholder="e.g. Spices, Grains, Packaging"
                 />
               </div>
 
@@ -623,19 +613,12 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Category
                   </label>
-                  <input
-                    type="text"
-                    list="category-suggestions"
+                  <CategorySelector
                     value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    placeholder="Select or enter category"
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-none focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-600 transition-all"
+                    onChange={setCategory}
+                    options={PRODUCT_CATEGORIES}
+                    accentColor="blue"
                   />
-                  <datalist id="category-suggestions">
-                    {COMMON_CATEGORIES.map((c) => (
-                      <option key={c} value={c} />
-                    ))}
-                  </datalist>
                 </div>
 
                 {/* Status */}

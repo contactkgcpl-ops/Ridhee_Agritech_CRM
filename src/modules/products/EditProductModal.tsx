@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Edit3, Check, AlertCircle, Loader2, Package } from 'lucide-react';
 import { api } from '../../services/api';
 import { Product } from './types';
+import { CategorySelector, PRODUCT_CATEGORIES } from './CategorySelector';
 
 interface EditProductModalProps {
   isOpen: boolean;
@@ -18,17 +19,6 @@ const COMMON_UNITS = [
   { value: 'PCS', label: 'Piece (PCS)' },
   { value: 'BOX', label: 'Box (BOX)' },
   { value: 'BAG', label: 'Bag (BAG)' }
-];
-
-const COMMON_CATEGORIES = [
-  'Masala & Blends',
-  'Spices & Seasoning',
-  'Bakery & Confectionery',
-  'Food & Beverages',
-  'Agro & Grains',
-  'Chemicals & Solvents',
-  'Packaging Material',
-  'General'
 ];
 
 export const EditProductModal: React.FC<EditProductModalProps> = ({
@@ -180,19 +170,12 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Category
               </label>
-              <input
-                type="text"
-                list="category-edit-options"
+              <CategorySelector
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                placeholder="Select or enter category"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-none focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
+                onChange={setCategory}
+                options={PRODUCT_CATEGORIES}
+                accentColor="blue"
               />
-              <datalist id="category-edit-options">
-                {COMMON_CATEGORIES.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
             </div>
 
             <div>
