@@ -6,28 +6,131 @@ import { env } from '../../config/env';
 export class AuthService {
   static validatePasswordStrength(password: string) {
     if (!password || password.length < 8) {
-      throw new Error('Password must be at least 8 characters long.');
+      const err: any = new Error('Password must be at least 8 characters long.');
+      err.statusCode = 400;
+      throw err;
     }
     if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
-      throw new Error('Password must contain at least one letter and one number.');
+      const err: any = new Error('Password must contain at least one letter and one number.');
+      err.statusCode = 400;
+      throw err;
     }
+  }
+
+  static normalizeWebsite(website?: string | null): string | null {
+    const raw = website?.trim();
+    if (!raw) return null;
+    if (/^https?:\/\//i.test(raw)) return raw;
+    return `https://${raw}`;
+  }
+
+  static validateLogoUrl(logoUrl?: string | null): string | null {
+    const raw = logoUrl?.trim();
+    if (!raw) return null;
+    if (raw.length > 3_000_000) {
+      const err: any = new Error('Company logo file is too large. Please upload an image under 2MB.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const isDataImage = /^data:image\/(png|jpeg|jpg|webp|svg\+xml|gif);base64,/i.test(raw);
+    const isHttpUrl = /^https?:\/\//i.test(raw);
+    if (!isDataImage && !isHttpUrl) {
+      const err: any = new Error('Invalid logo format. Upload PNG, JPG, WEBP, or SVG image.');
+      err.statusCode = 400;
+      throw err;
+    }
+    return raw;
   }
 
   static async getSetupStatus() {
     const [userCount, company] = await Promise.all([
       prisma.user.count(),
-      prisma.company.findFirst({ select: { name: true, code: true } })
+      prisma.company.findFirst({
+        select: { id: true, name: true, website: true, logoUrl: true }
+      })
     ]);
     return {
       isInitialized: userCount > 0,
-      companyName: company?.name || 'Enterprise ERP'
+      hasCompany: Boolean(company),
+      companyName: company?.name || '',
+      company: company
+        ? {
+            id: company.id,
+            name: company.name,
+            website: company.website || '',
+            logoUrl: company.logoUrl || ''
+          }
+        : null
+    };
+  }
+
+  static async setupCompany(data: {
+    companyName?: string;
+    name?: string;
+    website?: string;
+    logoUrl?: string;
+    logo?: string;
+  }) {
+    const existingUsers = await prisma.user.count();
+    if (existingUsers > 0) {
+      const err: any = new Error('Initial software setup is already complete. Company creation is locked.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const resolvedName = (data.companyName ?? data.name ?? '').trim();
+    if (!resolvedName) {
+      const err: any = new Error('Company name is required.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const resolvedWebsite = this.normalizeWebsite(data.website);
+    const resolvedLogo = this.validateLogoUrl(data.logoUrl ?? data.logo);
+
+    const existingCompany = await prisma.company.findFirst();
+    const company = existingCompany
+      ? await prisma.company.update({
+          where: { id: existingCompany.id },
+          data: {
+            name: resolvedName,
+            website: resolvedWebsite,
+            logoUrl: resolvedLogo
+          }
+        })
+      : await prisma.company.create({
+          data: {
+            name: resolvedName,
+            code: 'COMP',
+            email: 'pending-setup@company.local',
+            phone: '',
+            website: resolvedWebsite,
+            logoUrl: resolvedLogo,
+            address: '',
+            city: '',
+            state: '',
+            pincode: '',
+            country: 'India',
+            currency: 'INR'
+          }
+        });
+
+    return {
+      id: company.id,
+      name: company.name,
+      code: company.code,
+      website: company.website || '',
+      logoUrl: company.logoUrl || ''
     };
   }
 
   static async setupInitialAdmin(data: {
     companyName?: string;
-    firstName: string;
-    lastName: string;
+    website?: string;
+    logoUrl?: string;
+    name?: string;
+    firstName?: string;
+    lastName?: string;
     email: string;
     password: string;
     phone?: string;
@@ -39,39 +142,73 @@ export class AuthService {
       throw err;
     }
 
-    if (!data.firstName?.trim() || !data.lastName?.trim()) {
-      throw new Error('First name and last name are required.');
+    let firstName = data.firstName?.trim() || '';
+    let lastName = data.lastName?.trim() || '';
+    if (!firstName && data.name?.trim()) {
+      const parts = data.name.trim().split(/\s+/);
+      firstName = parts[0] || '';
+      lastName = parts.slice(1).join(' ');
+    }
+
+    if (!firstName) {
+      const err: any = new Error('Administrator name is required.');
+      err.statusCode = 400;
+      throw err;
     }
     if (!data.email?.trim() || !data.email.includes('@')) {
-      throw new Error('A valid admin email address is required.');
+      const err: any = new Error('A valid admin email address is required.');
+      err.statusCode = 400;
+      throw err;
     }
     this.validatePasswordStrength(data.password);
 
     const passwordHash = await bcrypt.hash(data.password, 12);
+    const normalizedEmail = data.email.toLowerCase().trim();
 
     const created = await prisma.$transaction(async (tx) => {
-      // Ensure single company exists
       let company = await tx.company.findFirst();
       if (!company) {
+        if (!data.companyName?.trim()) {
+          const err: any = new Error('Please complete Step 1 (Create Company) first.');
+          err.statusCode = 400;
+          throw err;
+        }
         company = await tx.company.create({
           data: {
-            name: data.companyName?.trim() || 'My Company ERP',
+            name: data.companyName.trim(),
             code: 'COMP',
-            email: data.email.toLowerCase().trim(),
-            phone: data.phone?.trim() || '+91 00000 00000',
-            address: 'Head Office',
-            city: 'Unjha',
-            state: 'Gujarat',
-            pincode: '384170',
+            email: normalizedEmail,
+            phone: data.phone?.trim() || '',
+            website: this.normalizeWebsite(data.website),
+            logoUrl: this.validateLogoUrl(data.logoUrl),
+            address: '',
+            city: '',
+            state: '',
+            pincode: '',
             country: 'India',
             currency: 'INR'
           }
         });
-      } else if (data.companyName?.trim()) {
-        company = await tx.company.update({
-          where: { id: company.id },
-          data: { name: data.companyName.trim() }
-        });
+      } else {
+        const companyUpdates: Record<string, any> = {};
+        if (!company.email || company.email === 'pending-setup@company.local') {
+          companyUpdates.email = normalizedEmail;
+        }
+        if (data.companyName?.trim()) {
+          companyUpdates.name = data.companyName.trim();
+        }
+        if (data.website !== undefined) {
+          companyUpdates.website = this.normalizeWebsite(data.website);
+        }
+        if (data.logoUrl !== undefined) {
+          companyUpdates.logoUrl = this.validateLogoUrl(data.logoUrl);
+        }
+        if (Object.keys(companyUpdates).length > 0) {
+          company = await tx.company.update({
+            where: { id: company.id },
+            data: companyUpdates
+          });
+        }
       }
 
       // Ensure SUPER_ADMIN role exists
@@ -93,10 +230,10 @@ export class AuthService {
       const newUser = await tx.user.create({
         data: {
           companyId: company.id,
-          email: data.email.toLowerCase().trim(),
+          email: normalizedEmail,
           passwordHash,
-          firstName: data.firstName.trim(),
-          lastName: data.lastName.trim(),
+          firstName,
+          lastName,
           phone: data.phone?.trim() || null,
           isActive: true,
           userRoles: {
@@ -207,7 +344,9 @@ export class AuthService {
           id: user.company.id,
           name: user.company.name,
           code: user.company.code,
-          currency: user.company.currency
+          currency: user.company.currency,
+          website: user.company.website,
+          logoUrl: user.company.logoUrl
         },
         branch: user.branch ? { id: user.branch.id, name: user.branch.name } : null,
         roles,
@@ -295,6 +434,8 @@ export class AuthService {
         code: user.company.code,
         taxNumber: user.company.taxNumber,
         currency: user.company.currency,
+        website: user.company.website,
+        logoUrl: user.company.logoUrl,
         address: user.company.address,
         city: user.company.city,
         state: user.company.state
@@ -722,6 +863,7 @@ export class AuthService {
     email?: string;
     phone?: string;
     website?: string;
+    logoUrl?: string;
     address?: string;
     city?: string;
     state?: string;
@@ -737,7 +879,8 @@ export class AuthService {
         panNumber: data.panNumber,
         email: data.email,
         phone: data.phone,
-        website: data.website,
+        website: data.website !== undefined ? this.normalizeWebsite(data.website) : undefined,
+        logoUrl: data.logoUrl !== undefined ? this.validateLogoUrl(data.logoUrl) : undefined,
         address: data.address,
         city: data.city,
         state: data.state,

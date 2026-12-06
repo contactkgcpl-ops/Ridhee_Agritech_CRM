@@ -16,6 +16,19 @@ export class AuthController {
     }
   }
 
+  static async setupCompany(req: Request, res: Response, next: NextFunction) {
+    try {
+      const company = await AuthService.setupCompany(req.body);
+      return res.status(201).json({
+        success: true,
+        message: 'Company profile saved successfully',
+        data: company
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async setupInitialAdmin(req: Request, res: Response, next: NextFunction) {
     try {
       const result = await AuthService.setupInitialAdmin(req.body);

@@ -19,6 +19,7 @@ const authRateLimiter = rateLimit({
 
 // Public Setup & Authentication Routes
 router.get('/setup-status', AuthController.getSetupStatus);
+router.post('/setup-company', authRateLimiter, AuthController.setupCompany);
 router.post('/setup-admin', authRateLimiter, AuthController.setupInitialAdmin);
 router.post('/login', authRateLimiter, AuthController.login);
 router.post('/refresh', AuthController.refresh);
