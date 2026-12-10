@@ -29,3 +29,21 @@ export function normalizeQuantityUnit(
   }
   return q;
 }
+
+/**
+ * Computes equivalent quantity in the product's base unit (e.g. KG) from an order line.
+ * When a pack variant is selected (e.g. 10 packs of 0.200 KG), multiplies quantity * packWeight.
+ */
+export function computeBaseQuantity(params: {
+  quantity: number | string | { toString(): string };
+  unit?: string | null;
+  baseUnit?: string | null;
+  variantPackWeight?: number | string | { toString(): string } | null;
+}): number {
+  const qty = Number(params.quantity) || 0;
+  const packWeight = Number(params.variantPackWeight || 0);
+  if (packWeight > 0) {
+    return Math.round(qty * packWeight * 10000) / 10000;
+  }
+  return Math.round(normalizeQuantityUnit(qty, params.unit, params.baseUnit) * 10000) / 10000;
+}

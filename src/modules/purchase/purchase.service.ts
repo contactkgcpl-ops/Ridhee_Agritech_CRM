@@ -1,7 +1,7 @@
 import { prisma } from '../../config/db';
 import { generateDocumentNumber } from '../../services/documentSequence.service';
 import { InventorySyncService } from '../../services/inventorySync.service';
-import { normalizeQuantityUnit } from '../../utils/unitConversion';
+import { computeBaseQuantity, normalizeQuantityUnit } from '../../utils/unitConversion';
 
 export class PurchaseService {
   // ==========================================
@@ -927,6 +927,7 @@ export class PurchaseService {
           items: {
             include: {
               product: true,
+              variant: true,
               item: true
             }
           }
@@ -982,10 +983,10 @@ export class PurchaseService {
         if (!soi.itemId && (soi.productId || soi.productNameSnapshot)) {
           const synced = await InventorySyncService.ensureItemForProduct(prisma, companyId, {
             productId: soi.productId,
-            productCode: soi.productCodeSnapshot || soi.product?.productCode,
-            productName: soi.productNameSnapshot || soi.product?.productName,
-            unit: soi.unit,
-            sellingPrice: Number(soi.unitRate || 0)
+            productCode: soi.product?.productCode || soi.productCodeSnapshot,
+            productName: soi.product?.productName || soi.productNameSnapshot,
+            unit: soi.product?.baseUnit || soi.unit,
+            sellingPrice: Number(soi.product?.sellingPrice ?? soi.unitRate ?? 0)
           });
           if (synced) syncedNewItem = true;
         }
@@ -1102,14 +1103,20 @@ export class PurchaseService {
       for (const soi of order.items) {
         const orderedQty = Number(soi.quantity || 0);
         const dispatchedQty = Number(soi.dispatchedQuantity || 0);
-        const pendingQty = Math.max(0, orderedQty - dispatchedQty);
-        if (pendingQty <= 0) continue;
+        const pendingOrderQty = Math.max(0, orderedQty - dispatchedQty);
+        if (pendingOrderQty <= 0) continue;
 
         const finishedItem = findItemForProductLine(soi);
         const prod = soi.productId ? productById.get(soi.productId) : undefined;
         const prodName = soi.productNameSnapshot || prod?.productName || finishedItem?.name || 'Product';
         const prodCode = soi.productCodeSnapshot || prod?.productCode || finishedItem?.itemCode || '';
-        const prodUnit = (soi.unit || prod?.baseUnit || finishedItem?.unit || 'KG').toUpperCase();
+        const prodUnit = (prod?.baseUnit || finishedItem?.unit || soi.unit || 'KG').toUpperCase();
+        const pendingQty = computeBaseQuantity({
+          quantity: pendingOrderQty,
+          unit: soi.unit,
+          baseUnit: prodUnit,
+          variantPackWeight: soi.variant?.packWeight
+        });
 
         const availReady = finishedItem ? remainingReadyStock.get(finishedItem.id) || 0 : 0;
         const readyStockUsed = Math.min(availReady, pendingQty);
@@ -1184,8 +1191,11 @@ export class PurchaseService {
           productName: prodName,
           productCode: prodCode,
           unit: prodUnit,
+          orderUnit: soi.unit,
+          packLabel: soi.variant?.packLabel || null,
           orderedQty,
           dispatchedQty,
+          pendingOrderQty,
           pendingQty,
           readyStockUsed,
           shortfallQty,

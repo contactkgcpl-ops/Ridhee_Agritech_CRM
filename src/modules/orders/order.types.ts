@@ -1,9 +1,11 @@
 export interface OrderItemInput {
   productId?: string;
+  variantId?: string;
   itemId?: string;
   productCodeSnapshot?: string;
   productNameSnapshot: string;
   quantity: number;
+  baseQuantity?: number;
   unit: string;
   unitRate: number;
   discountPercent?: number;

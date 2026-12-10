@@ -8,6 +8,41 @@ export class ProductService {
   // 1. PRODUCTS LISTING & CRUD
   // ==========================================
 
+  private static computeRecipeCostPerBase(activeRecipe: any): number {
+    if (!activeRecipe || !activeRecipe.items) return 0;
+    const baseQty = Number(activeRecipe.baseQuantity) || 1;
+    let totalCost = 0;
+    for (const it of activeRecipe.items) {
+      const rmUnit = (it.rawMaterial?.unit || 'KG').toUpperCase();
+      const effectiveQty = normalizeQuantityUnit(it.quantity, it.unit || 'KG', rmUnit);
+      totalCost += effectiveQty * (Number(it.rawMaterial?.standardCost) || 0);
+    }
+    return Number((totalCost / baseQty).toFixed(2));
+  }
+
+  private static enrichVariant(v: any, baseSellingPrice: number, rawMaterialCost: number) {
+    const packWeight = Number(v.packWeight) || 0;
+    const packagingCost = Number(v.packagingCost) || 0;
+    const sellingPrice = Number(v.sellingPrice) || 0;
+    const autoSellingPrice = Number((packWeight * baseSellingPrice + packagingCost).toFixed(2));
+    const materialCost = Number((packWeight * rawMaterialCost).toFixed(2));
+    const totalPackCost = Number((materialCost + packagingCost).toFixed(2));
+    const packMargin = Number((sellingPrice - totalPackCost).toFixed(2));
+    const packMarginPct = sellingPrice > 0 ? Number(((packMargin / sellingPrice) * 100).toFixed(1)) : 0;
+
+    return {
+      ...v,
+      packWeight,
+      packagingCost,
+      sellingPrice,
+      autoSellingPrice,
+      materialCost,
+      totalPackCost,
+      packMargin,
+      packMarginPct
+    };
+  }
+
   static async getProducts(
     companyId: string,
     query: {
@@ -15,6 +50,7 @@ export class ProductService {
       limit?: number | string;
       search?: string;
       category?: string;
+      brand?: string;
       status?: string;
       sortBy?: string;
       sortOrder?: 'asc' | 'desc';
@@ -32,11 +68,15 @@ export class ProductService {
     if (query.category && query.category !== 'ALL') {
       where.category = query.category;
     }
+    if (query.brand && query.brand !== 'ALL') {
+      where.brand = query.brand;
+    }
     if (query.search && query.search.trim()) {
       const s = query.search.trim();
       where.OR = [
         { productName: { contains: s } },
         { productCode: { contains: s } },
+        { brand: { contains: s } },
         { category: { contains: s } },
         { description: { contains: s } }
       ];
@@ -45,7 +85,7 @@ export class ProductService {
     const sortBy = query.sortBy || 'createdAt';
     const sortOrder = query.sortOrder || 'desc';
 
-    const [total, products, totalActive, totalInactive, totalCategories] = await Promise.all([
+    const [total, products, totalActive, totalInactive, totalCategories, distinctBrands] = await Promise.all([
       prisma.product.count({ where }),
       prisma.product.findMany({
         where,
@@ -53,6 +93,10 @@ export class ProductService {
         take: limit,
         orderBy: { [sortBy]: sortOrder },
         include: {
+          variants: {
+            where: { isActive: true },
+            orderBy: { packWeight: 'asc' }
+          },
           recipes: {
             orderBy: { recipeVersion: 'desc' },
             take: 1,
@@ -84,6 +128,7 @@ export class ProductService {
           _count: {
             select: {
               recipes: true,
+              variants: true,
               leadProducts: true,
               salesOrderItems: true
             }
@@ -96,6 +141,11 @@ export class ProductService {
         where: { companyId },
         select: { category: true },
         distinct: ['category']
+      }),
+      prisma.product.findMany({
+        where: { companyId, brand: { not: null } },
+        select: { brand: true },
+        distinct: ['brand']
       })
     ]);
 
@@ -108,7 +158,7 @@ export class ProductService {
       InventorySyncService.getStockSummaryMap(prisma, companyId)
     ]);
 
-    // Enriched with Recipe Status, Formulation Cost, and Live Inventory Stock
+    // Enriched with Recipe Status, Formulation Cost, Variants, and Live Inventory Stock
     const enriched = products.map((p) => {
       const activeRecipe = p.recipes.find((r) => r.status === 'ACTIVE') || p.recipes[0];
       const hasRecipe = p.recipes.length > 0;
@@ -120,30 +170,7 @@ export class ProductService {
       );
       const stockStats = matchedItem ? stockMap.get(matchedItem.id) : undefined;
 
-      let rawMaterialCost = 0;
-      if (activeRecipe && activeRecipe.items) {
-        const baseQty = Number(activeRecipe.baseQuantity) || 1;
-        let totalCost = 0;
-        for (const it of activeRecipe.items) {
-          const qty = Number(it.quantity) || 0;
-          const cost = Number(it.rawMaterial?.standardCost) || 0;
-          const itemUnit = (it.unit || 'KG').toUpperCase();
-          const rmUnit = (it.rawMaterial?.unit || 'KG').toUpperCase();
-          let effectiveQty = qty;
-          if (rmUnit === 'KG' && (itemUnit === 'GM' || itemUnit === 'GRAM')) {
-            effectiveQty = qty / 1000;
-          } else if (rmUnit === 'GM' && itemUnit === 'KG') {
-            effectiveQty = qty * 1000;
-          } else if (rmUnit === 'LITRE' && itemUnit === 'ML') {
-            effectiveQty = qty / 1000;
-          } else if (rmUnit === 'ML' && itemUnit === 'LITRE') {
-            effectiveQty = qty * 1000;
-          }
-          totalCost += effectiveQty * cost;
-        }
-        rawMaterialCost = Number((totalCost / baseQty).toFixed(2));
-      }
-
+      const rawMaterialCost = this.computeRecipeCostPerBase(activeRecipe);
       const sellingPrice = Number(p.sellingPrice) || 0;
       const margin = Number((sellingPrice - rawMaterialCost).toFixed(2));
       const marginPct = sellingPrice > 0 ? Number(((margin / sellingPrice) * 100).toFixed(1)) : 0;
@@ -164,7 +191,8 @@ export class ProductService {
             ? 'Available'
             : 'Draft'
           : 'Not Added',
-        activeRecipe
+        activeRecipe,
+        variants: (p.variants || []).map((v) => this.enrichVariant(v, sellingPrice, rawMaterialCost))
       };
     });
 
@@ -180,7 +208,8 @@ export class ProductService {
         totalProducts: total,
         totalActive,
         totalInactive,
-        categories: totalCategories.map((c) => c.category)
+        categories: totalCategories.map((c) => c.category),
+        brands: distinctBrands.map((b) => b.brand).filter(Boolean) as string[]
       }
     };
   }
@@ -193,6 +222,10 @@ export class ProductService {
       where,
       include: {
         createdBy: { select: { id: true, firstName: true, lastName: true } },
+        variants: {
+          where: { isActive: true },
+          orderBy: { packWeight: 'asc' }
+        },
         recipes: {
           orderBy: { recipeVersion: 'desc' },
           include: {
@@ -224,31 +257,7 @@ export class ProductService {
     if (!product) throw new Error('Product not found');
 
     const activeRecipe = product.recipes.find((r) => r.status === 'ACTIVE') || product.recipes[0] || null;
-
-    let rawMaterialCost = 0;
-    if (activeRecipe && activeRecipe.items) {
-      const baseQty = Number(activeRecipe.baseQuantity) || 1;
-      let totalCost = 0;
-      for (const it of activeRecipe.items) {
-        const qty = Number(it.quantity) || 0;
-        const cost = Number(it.rawMaterial?.standardCost) || 0;
-        const itemUnit = (it.unit || 'KG').toUpperCase();
-        const rmUnit = (it.rawMaterial?.unit || 'KG').toUpperCase();
-        let effectiveQty = qty;
-        if (rmUnit === 'KG' && (itemUnit === 'GM' || itemUnit === 'GRAM')) {
-          effectiveQty = qty / 1000;
-        } else if (rmUnit === 'GM' && itemUnit === 'KG') {
-          effectiveQty = qty * 1000;
-        } else if (rmUnit === 'LITRE' && itemUnit === 'ML') {
-          effectiveQty = qty / 1000;
-        } else if (rmUnit === 'ML' && itemUnit === 'LITRE') {
-          effectiveQty = qty * 1000;
-        }
-        totalCost += effectiveQty * cost;
-      }
-      rawMaterialCost = Number((totalCost / baseQty).toFixed(2));
-    }
-
+    const rawMaterialCost = this.computeRecipeCostPerBase(activeRecipe);
     const sellingPrice = Number(product.sellingPrice) || 0;
     const margin = Number((sellingPrice - rawMaterialCost).toFixed(2));
     const marginPct = sellingPrice > 0 ? Number(((margin / sellingPrice) * 100).toFixed(1)) : 0;
@@ -265,7 +274,8 @@ export class ProductService {
           ? 'Available'
           : 'Draft'
         : 'Not Added',
-      activeRecipe
+      activeRecipe,
+      variants: (product.variants || []).map((v) => this.enrichVariant(v, sellingPrice, rawMaterialCost))
     };
   }
 
@@ -274,6 +284,7 @@ export class ProductService {
     userId: string,
     data: {
       productName: string;
+      brand?: string;
       category?: string;
       description?: string;
       baseUnit?: string;
@@ -307,6 +318,7 @@ export class ProductService {
           companyId,
           productCode,
           productName: data.productName.trim(),
+          brand: data.brand?.trim() || null,
           category: data.category?.trim() || 'General',
           description: data.description?.trim(),
           baseUnit: data.baseUnit?.trim().toUpperCase() || 'KG',
@@ -333,6 +345,7 @@ export class ProductService {
     companyId: string,
     data: {
       productName?: string;
+      brand?: string;
       category?: string;
       description?: string;
       baseUnit?: string;
@@ -358,17 +371,152 @@ export class ProductService {
       }
     }
 
-    return prisma.product.update({
-      where: { id },
+    const newBasePrice =
+      data.sellingPrice !== undefined ? Number(data.sellingPrice) : Number(existing.sellingPrice);
+
+    return prisma.$transaction(async (tx) => {
+      const updated = await tx.product.update({
+        where: { id },
+        data: {
+          productName: data.productName?.trim() || existing.productName,
+          brand: data.brand !== undefined ? data.brand?.trim() || null : existing.brand,
+          category: data.category?.trim() || existing.category,
+          description: data.description !== undefined ? data.description : existing.description,
+          baseUnit: data.baseUnit ? data.baseUnit.trim().toUpperCase() : existing.baseUnit,
+          sellingPrice: newBasePrice,
+          status: data.status || existing.status
+        }
+      });
+
+      // Recalculate auto-priced pack variants when base price changes
+      if (data.sellingPrice !== undefined) {
+        const autoVariants = await tx.productVariant.findMany({
+          where: { productId: id, companyId, isCustomPrice: false }
+        });
+        for (const v of autoVariants) {
+          const recalculated = Number(
+            (Number(v.packWeight) * newBasePrice + Number(v.packagingCost || 0)).toFixed(2)
+          );
+          await tx.productVariant.update({
+            where: { id: v.id },
+            data: { sellingPrice: recalculated }
+          });
+        }
+      }
+
+      return updated;
+    });
+  }
+
+  // ==========================================
+  // 1B. PRODUCT PACK VARIANTS & PACKAGING COST
+  // ==========================================
+
+  private static resolvePackPricing(
+    baseSellingPrice: number,
+    productBaseUnit: string,
+    data: {
+      packLabel: string;
+      sku?: string;
+      packWeight?: number | string;
+      weightValue?: number | string;
+      weightUnit?: string;
+      packUnit?: string;
+      packagingCost?: number | string;
+      sellingPrice?: number | string;
+      isCustomPrice?: boolean;
+    }
+  ) {
+    if (!data.packLabel?.trim()) {
+      const err: any = new Error('Pack label is required (e.g. 200 GM Pouch)');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const packWeight =
+      data.packWeight !== undefined && Number(data.packWeight) > 0
+        ? Number(data.packWeight)
+        : normalizeQuantityUnit(data.weightValue || 0, data.weightUnit || productBaseUnit, productBaseUnit);
+
+    if (!packWeight || packWeight <= 0) {
+      const err: any = new Error('Pack weight must be greater than 0');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const packagingCost = Math.max(0, Number(data.packagingCost || 0));
+    const isCustomPrice = Boolean(data.isCustomPrice);
+    const autoPrice = Number((packWeight * baseSellingPrice + packagingCost).toFixed(2));
+    const sellingPrice =
+      isCustomPrice && data.sellingPrice !== undefined && data.sellingPrice !== ''
+        ? Math.max(0, Number(data.sellingPrice))
+        : autoPrice;
+
+    return {
+      packLabel: data.packLabel.trim(),
+      sku: data.sku?.trim() || null,
+      packWeight: Math.round(packWeight * 10000) / 10000,
+      packUnit: (data.packUnit || 'PACK').trim().toUpperCase(),
+      packagingCost,
+      sellingPrice,
+      isCustomPrice
+    };
+  }
+
+  static async createProductVariant(productId: string, companyId: string, data: any) {
+    const product = await prisma.product.findFirst({ where: { id: productId, companyId } });
+    if (!product) throw new Error('Product not found');
+
+    const payload = this.resolvePackPricing(Number(product.sellingPrice || 0), product.baseUnit, data);
+    return prisma.productVariant.create({
       data: {
-        productName: data.productName?.trim() || existing.productName,
-        category: data.category?.trim() || existing.category,
-        description: data.description !== undefined ? data.description : existing.description,
-        baseUnit: data.baseUnit ? data.baseUnit.trim().toUpperCase() : existing.baseUnit,
-        sellingPrice: data.sellingPrice !== undefined ? Number(data.sellingPrice) : existing.sellingPrice,
-        status: data.status || existing.status
+        companyId,
+        productId,
+        ...payload,
+        isActive: true
       }
     });
+  }
+
+  static async updateProductVariant(productId: string, variantId: string, companyId: string, data: any) {
+    const [product, existing] = await Promise.all([
+      prisma.product.findFirst({ where: { id: productId, companyId } }),
+      prisma.productVariant.findFirst({ where: { id: variantId, productId, companyId } })
+    ]);
+    if (!product || !existing) throw new Error('Pack variant not found');
+
+    const payload = this.resolvePackPricing(Number(product.sellingPrice || 0), product.baseUnit, {
+      packLabel: data.packLabel ?? existing.packLabel,
+      sku: data.sku !== undefined ? data.sku : existing.sku,
+      packWeight: data.packWeight ?? existing.packWeight,
+      weightValue: data.weightValue,
+      weightUnit: data.weightUnit,
+      packUnit: data.packUnit ?? existing.packUnit,
+      packagingCost: data.packagingCost !== undefined ? data.packagingCost : existing.packagingCost,
+      sellingPrice: data.sellingPrice !== undefined ? data.sellingPrice : existing.sellingPrice,
+      isCustomPrice: data.isCustomPrice !== undefined ? data.isCustomPrice : existing.isCustomPrice
+    });
+
+    return prisma.productVariant.update({
+      where: { id: variantId },
+      data: payload
+    });
+  }
+
+  static async deleteProductVariant(productId: string, variantId: string, companyId: string) {
+    const existing = await prisma.productVariant.findFirst({
+      where: { id: variantId, productId, companyId },
+      include: { _count: { select: { salesOrderItems: true } } }
+    });
+    if (!existing) throw new Error('Pack variant not found');
+
+    if (existing._count.salesOrderItems > 0) {
+      return prisma.productVariant.update({
+        where: { id: variantId },
+        data: { isActive: false }
+      });
+    }
+    return prisma.productVariant.delete({ where: { id: variantId } });
   }
 
   static async updateProductStatus(id: string, companyId: string, status: string) {

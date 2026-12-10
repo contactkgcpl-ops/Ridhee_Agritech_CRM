@@ -1,7 +1,7 @@
 import { prisma } from '../../config/db';
 import { generateDocumentNumber } from '../../services/documentSequence.service';
 import { InventorySyncService } from '../../services/inventorySync.service';
-import { normalizeQuantityUnit } from '../../utils/unitConversion';
+import { computeBaseQuantity, normalizeQuantityUnit } from '../../utils/unitConversion';
 
 export class InventoryService {
   // ==========================================
@@ -343,7 +343,7 @@ export class InventoryService {
       const salesOrder = await tx.salesOrder.findFirst({
         where: { id: data.salesOrderId, companyId },
         include: {
-          items: { include: { product: true, item: true } }
+          items: { include: { product: true, variant: true, item: true } }
         }
       });
       if (!salesOrder) throw new Error('Sales Order not found');
@@ -404,14 +404,29 @@ export class InventoryService {
         }
 
         // Resolve Inventory Item (auto-sync if order item only has productId)
+        const lineUnit = (soItem?.unit || rawIt.unit || 'KG').toUpperCase();
+        const baseUnit = (soItem?.product?.baseUnit || soItem?.item?.unit || lineUnit).toUpperCase();
+        const stockDeductQty = computeBaseQuantity({
+          quantity: dispatchQty,
+          unit: lineUnit,
+          baseUnit,
+          variantPackWeight: soItem?.variant?.packWeight
+        });
+        const orderBaseQty = computeBaseQuantity({
+          quantity: orderQty,
+          unit: lineUnit,
+          baseUnit,
+          variantPackWeight: soItem?.variant?.packWeight
+        });
+
         let resolvedItemId = rawIt.itemId || soItem?.itemId;
         if (!resolvedItemId) {
           const syncedItem = await InventorySyncService.ensureItemForProduct(tx, companyId, {
             productId: rawIt.productId || soItem?.productId,
-            productCode: soItem?.productCodeSnapshot || soItem?.product?.productCode,
-            productName: soItem?.productNameSnapshot || soItem?.product?.productName || rawIt.productName,
-            unit: soItem?.unit || rawIt.unit,
-            sellingPrice: Number(soItem?.unitRate || 0)
+            productCode: soItem?.product?.productCode || soItem?.productCodeSnapshot,
+            productName: soItem?.product?.productName || soItem?.productNameSnapshot || rawIt.productName,
+            unit: baseUnit,
+            sellingPrice: Number(soItem?.product?.sellingPrice ?? soItem?.unitRate ?? 0)
           });
           resolvedItemId = syncedItem?.id;
           if (resolvedItemId && soItem) {
@@ -428,7 +443,6 @@ export class InventoryService {
           soItem?.item?.name ||
           rawIt.productName ||
           'Product';
-        const lineUnit = (soItem?.unit || rawIt.unit || 'KG').toUpperCase();
 
         if (!resolvedItemId) {
           throw new Error(`No Inventory SKU linked for "${itemName}". Please link or create the inventory item.`);
@@ -440,13 +454,13 @@ export class InventoryService {
           const chosenBatch = await tx.stockBatch.findFirst({
             where: { id: rawIt.batchId, companyId, itemId: resolvedItemId, warehouseId: data.warehouseId }
           });
-          if (!chosenBatch || Number(chosenBatch.quantity) < dispatchQty) {
+          if (!chosenBatch || Number(chosenBatch.quantity) < stockDeductQty) {
             throw new Error(
-              `Insufficient stock in selected batch for "${itemName}" (Available: ${Number(chosenBatch?.quantity || 0)}, Requested: ${dispatchQty}).`
+              `Insufficient stock in selected batch for "${itemName}" (Available: ${Number(chosenBatch?.quantity || 0)} ${baseUnit}, Requested: ${stockDeductQty} ${baseUnit}).`
             );
           }
-          const newBatchQty = Number(chosenBatch.quantity) - dispatchQty;
-          const releaseAlloc = Math.min(Number(chosenBatch.allocatedQuantity || 0), dispatchQty);
+          const newBatchQty = Number(chosenBatch.quantity) - stockDeductQty;
+          const releaseAlloc = Math.min(Number(chosenBatch.allocatedQuantity || 0), stockDeductQty);
           await tx.stockBatch.update({
             where: { id: chosenBatch.id },
             data: {
@@ -458,8 +472,8 @@ export class InventoryService {
           dispatchItemsToCreate.push({
             itemId: resolvedItemId,
             batchId: chosenBatch.id,
-            orderQuantity: orderQty,
-            dispatchedQuantity: dispatchQty
+            orderQuantity: orderBaseQty,
+            dispatchedQuantity: stockDeductQty
           });
           const unitCost = Number(chosenBatch.costPerUnit || 0);
           ledgerEntriesToCreate.push({
@@ -467,11 +481,11 @@ export class InventoryService {
             warehouseId: data.warehouseId,
             batchId: chosenBatch.id,
             transactionType: 'SALES_DISPATCH',
-            quantity: -dispatchQty,
+            quantity: -stockDeductQty,
             balanceAfter: newBatchQty,
             unitCost,
-            totalCost: dispatchQty * unitCost,
-            notes: `Dispatched against Sales Order ${salesOrder.orderNumber} (Challan: ${data.challanNumber || dispatchNumber})`
+            totalCost: stockDeductQty * unitCost,
+            notes: `Dispatched against Sales Order ${salesOrder.orderNumber} (${dispatchQty} ${lineUnit}, Challan: ${data.challanNumber || dispatchNumber})`
           });
         } else {
           // 2a. Deduct as much Finished Ready Stock as available FIFO
@@ -487,7 +501,7 @@ export class InventoryService {
           });
 
           const totalWarehouseStock = batches.reduce((s, b) => s + Number(b.quantity || 0), 0);
-          const takeFromFinished = Math.min(totalWarehouseStock, dispatchQty);
+          const takeFromFinished = Math.min(totalWarehouseStock, stockDeductQty);
           let leftFinished = takeFromFinished;
 
           for (const batch of batches) {
@@ -511,7 +525,7 @@ export class InventoryService {
             dispatchItemsToCreate.push({
               itemId: resolvedItemId,
               batchId: batch.id,
-              orderQuantity: orderQty,
+              orderQuantity: orderBaseQty,
               dispatchedQuantity: takeQty
             });
             const unitCost = Number(batch.costPerUnit || 0);
@@ -524,14 +538,14 @@ export class InventoryService {
               balanceAfter: newBatchQty,
               unitCost,
               totalCost: takeQty * unitCost,
-              notes: `Dispatched against Sales Order ${salesOrder.orderNumber} (Challan: ${data.challanNumber || dispatchNumber})`
+              notes: `Dispatched against Sales Order ${salesOrder.orderNumber} (${dispatchQty} ${lineUnit}, Challan: ${data.challanNumber || dispatchNumber})`
             });
 
             leftFinished -= takeQty;
           }
 
           // 2b. If Ready Stock didn't cover the whole dispatch, fulfill remaining from Recipe Raw Materials!
-          const remainingToProduce = Math.round((dispatchQty - takeFromFinished) * 10000) / 10000;
+          const remainingToProduce = Math.round((stockDeductQty - takeFromFinished) * 10000) / 10000;
           if (remainingToProduce > 0.0001) {
             const productId = rawIt.productId || soItem?.productId;
             const product = productId
@@ -560,7 +574,7 @@ export class InventoryService {
 
             if (!recipe || recipe.items.length === 0) {
               throw new Error(
-                `Insufficient ready stock for "${itemName}" in ${warehouse.name} (Available: ${totalWarehouseStock} ${lineUnit}, Requested: ${dispatchQty} ${lineUnit}). Receive GRN or adjust stock first.`
+                `Insufficient ready stock for "${itemName}" in ${warehouse.name} (Available: ${totalWarehouseStock} ${baseUnit}, Requested: ${stockDeductQty} ${baseUnit} [${dispatchQty} ${lineUnit}]). Receive GRN or adjust stock first.`
               );
             }
 
@@ -601,7 +615,7 @@ export class InventoryService {
               const availRmStock = sortedRmBatches.reduce((s, b) => s + Number(b.quantity || 0), 0);
               if (availRmStock + 0.0001 < neededRawQty) {
                 throw new Error(
-                  `Insufficient ready stock (${totalWarehouseStock} ${lineUnit}) & raw material "${rawItem.name}" for remaining ${remainingToProduce} ${lineUnit}: Need ${neededRawQty.toFixed(3)} ${rawItem.unit}, Available ${availRmStock.toFixed(3)} ${rawItem.unit}. Purchase / receive GRN first.`
+                  `Insufficient ready stock (${totalWarehouseStock} ${baseUnit}) & raw material "${rawItem.name}" for remaining ${remainingToProduce} ${baseUnit}: Need ${neededRawQty.toFixed(3)} ${rawItem.unit}, Available ${availRmStock.toFixed(3)} ${rawItem.unit}. Purchase / receive GRN first.`
                 );
               }
 
@@ -634,7 +648,7 @@ export class InventoryService {
                   balanceAfter: newRmQty,
                   unitCost: rmCost,
                   totalCost: takeRm * rmCost,
-                  notes: `Consumed for ${remainingToProduce} ${lineUnit} of ${itemName} on Sales Order ${salesOrder.orderNumber}`
+                  notes: `Consumed for ${remainingToProduce} ${baseUnit} of ${itemName} on Sales Order ${salesOrder.orderNumber}`
                 });
 
                 leftRm -= takeRm;
@@ -645,7 +659,7 @@ export class InventoryService {
             dispatchItemsToCreate.push({
               itemId: resolvedItemId,
               batchId: null,
-              orderQuantity: orderQty,
+              orderQuantity: orderBaseQty,
               dispatchedQuantity: remainingToProduce
             });
           }
@@ -653,7 +667,7 @@ export class InventoryService {
 
         // Update SalesOrderItem dispatched & allocated quantities
         if (soItem) {
-          const newAllocated = Math.max(0, Number(soItem.allocatedQuantity || 0) - dispatchQty);
+          const newAllocated = Math.max(0, Number(soItem.allocatedQuantity || 0) - stockDeductQty);
           await tx.salesOrderItem.update({
             where: { id: soItem.id },
             data: {

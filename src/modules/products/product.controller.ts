@@ -116,6 +116,62 @@ export class ProductController {
   }
 
   // ==========================================
+  // PACK VARIANTS
+  // ==========================================
+
+  static async createProductVariant(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const variant = await ProductService.createProductVariant(
+        req.params.id,
+        req.user!.companyId,
+        req.body
+      );
+      return res.status(201).json({
+        success: true,
+        message: 'Pack size saved successfully',
+        data: variant
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async updateProductVariant(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const variant = await ProductService.updateProductVariant(
+        req.params.id,
+        req.params.variantId,
+        req.user!.companyId,
+        req.body
+      );
+      return res.json({
+        success: true,
+        message: 'Pack size updated successfully',
+        data: variant
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async deleteProductVariant(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const variant = await ProductService.deleteProductVariant(
+        req.params.id,
+        req.params.variantId,
+        req.user!.companyId
+      );
+      return res.json({
+        success: true,
+        message: 'Pack size removed successfully',
+        data: variant
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // ==========================================
   // RECIPES
   // ==========================================
 

@@ -2,6 +2,7 @@ import { prisma } from '../../config/db';
 import { generateDocumentNumber } from '../../services/documentSequence.service';
 import { PdfService, DocumentPdfPayload } from '../../services/pdf.service';
 import { InventorySyncService } from '../../services/inventorySync.service';
+import { computeBaseQuantity } from '../../utils/unitConversion';
 import { CreateOrderInput, UpdateOrderInput, OrderQueryFilters } from './order.types';
 import ExcelJS from 'exceljs';
 
@@ -336,7 +337,8 @@ export class OrderService {
                   take: 1
                 }
               }
-            }
+            },
+            variant: true
           }
         },
         activities: {
@@ -371,10 +373,10 @@ export class OrderService {
       if (!itemId && (it.productId || it.productNameSnapshot || it.productCodeSnapshot)) {
         const synced = await InventorySyncService.ensureItemForProduct(prisma, order.companyId, {
           productId: it.productId,
-          productCode: it.productCodeSnapshot || it.product?.productCode,
-          productName: it.productNameSnapshot || it.product?.productName,
-          unit: it.unit,
-          sellingPrice: Number(it.unitRate || 0)
+          productCode: it.product?.productCode || it.productCodeSnapshot,
+          productName: it.product?.productName || it.productNameSnapshot,
+          unit: it.product?.baseUnit || it.unit,
+          sellingPrice: Number(it.product?.sellingPrice ?? it.unitRate ?? 0)
         });
         if (synced) {
           itemId = synced.id;
@@ -399,22 +401,31 @@ export class OrderService {
       const dispatchedQty = Number(it.dispatchedQuantity || 0);
       const allocatedQty = Number(it.allocatedQuantity || 0);
       const pendingQty = Math.max(0, orderedQty - dispatchedQty);
+      const baseUnit = it.product?.baseUnit || it.item?.unit || 'KG';
+      const pendingBaseQty = computeBaseQuantity({
+        quantity: pendingQty,
+        unit: it.unit,
+        baseUnit,
+        variantPackWeight: it.variant?.packWeight
+      });
       const totalStock = stockStats?.totalStock || 0;
       const availableStock = stockStats?.availableStock || 0;
-      const shortfallQty = Math.max(0, pendingQty - allocatedQty - availableStock);
+      const shortfallQty = Math.max(0, pendingBaseQty - allocatedQty - availableStock);
 
       return {
         ...it,
         itemId: resolvedItemId || it.itemId,
         stockInfo: {
           itemId: resolvedItemId || null,
+          baseUnit,
           totalStock,
           availableStock,
           allocatedForOrder: allocatedQty,
           dispatchedQty,
           pendingQty,
+          pendingBaseQty,
           shortfallQty,
-          isStockSufficient: pendingQty === 0 || allocatedQty + availableStock >= pendingQty,
+          isStockSufficient: pendingBaseQty === 0 || allocatedQty + availableStock >= pendingBaseQty,
           batches: (stockStats?.batches || []).map((b) => ({
             id: b.id,
             batchNumber: b.batchNumber,
@@ -556,21 +567,37 @@ export class OrderService {
         totalIgst += igst;
         totalTax += itemTax;
 
+        const productRec = item.productId
+          ? await tx.product.findFirst({ where: { id: item.productId, companyId } })
+          : null;
+        const variantRec = item.variantId
+          ? await tx.productVariant.findFirst({ where: { id: item.variantId, companyId } })
+          : null;
+        const effectiveBaseUnit = productRec?.baseUnit || item.unit || 'KG';
+        const baseQty = computeBaseQuantity({
+          quantity: qty,
+          unit: item.unit,
+          baseUnit: effectiveBaseUnit,
+          variantPackWeight: variantRec?.packWeight
+        });
+
         const resolvedItem = await InventorySyncService.ensureItemForProduct(tx, companyId, {
           productId: item.productId,
           itemId: item.itemId,
-          productCode: item.productCodeSnapshot,
-          productName: item.productNameSnapshot,
-          unit: item.unit,
-          sellingPrice: rate
+          productCode: productRec?.productCode || item.productCodeSnapshot,
+          productName: productRec?.productName || item.productNameSnapshot,
+          unit: effectiveBaseUnit,
+          sellingPrice: Number(productRec?.sellingPrice ?? rate)
         });
 
         itemsCreateData.push({
           productId: item.productId || null,
+          variantId: variantRec?.id || null,
           itemId: resolvedItem?.id || item.itemId || null,
           productCodeSnapshot: item.productCodeSnapshot || null,
           productNameSnapshot: item.productNameSnapshot || 'Product Item',
           quantity: qty,
+          baseQuantity: baseQty,
           unit: item.unit || 'KG',
           unitRate: rate,
           discountPercent: discPercent,
@@ -827,21 +854,37 @@ export class OrderService {
           totalIgst += igst;
           totalTax += itemTax;
 
+          const productRec = item.productId
+            ? await tx.product.findFirst({ where: { id: item.productId, companyId } })
+            : null;
+          const variantRec = item.variantId
+            ? await tx.productVariant.findFirst({ where: { id: item.variantId, companyId } })
+            : null;
+          const effectiveBaseUnit = productRec?.baseUnit || item.unit || 'KG';
+          const baseQty = computeBaseQuantity({
+            quantity: qty,
+            unit: item.unit,
+            baseUnit: effectiveBaseUnit,
+            variantPackWeight: variantRec?.packWeight
+          });
+
           const resolvedItem = await InventorySyncService.ensureItemForProduct(tx, companyId, {
             productId: item.productId,
             itemId: item.itemId,
-            productCode: item.productCodeSnapshot,
-            productName: item.productNameSnapshot,
-            unit: item.unit,
-            sellingPrice: rate
+            productCode: productRec?.productCode || item.productCodeSnapshot,
+            productName: productRec?.productName || item.productNameSnapshot,
+            unit: effectiveBaseUnit,
+            sellingPrice: Number(productRec?.sellingPrice ?? rate)
           });
 
           itemsCreateData.push({
             productId: item.productId || null,
+            variantId: variantRec?.id || null,
             itemId: resolvedItem?.id || item.itemId || null,
             productCodeSnapshot: item.productCodeSnapshot || null,
             productNameSnapshot: item.productNameSnapshot || 'Product Item',
             quantity: qty,
+            baseQuantity: baseQty,
             unit: item.unit || 'KG',
             unitRate: rate,
             discountPercent: discPercent,
@@ -941,7 +984,7 @@ export class OrderService {
   private static async allocateStockForOrder(tx: any, companyId: string, orderId: string) {
     const soItems = await tx.salesOrderItem.findMany({
       where: { salesOrderId: orderId },
-      include: { product: true, item: true }
+      include: { product: true, variant: true, item: true }
     });
 
     const shortages: Array<{ productName: string; required: number; available: number; shortfall: number; unit: string }> = [];
@@ -949,18 +992,25 @@ export class OrderService {
 
     for (const soi of soItems) {
       const pendingQty = Math.max(0, Number(soi.quantity || 0) - Number(soi.dispatchedQuantity || 0));
+      const baseUnit = soi.product?.baseUnit || soi.item?.unit || 'KG';
+      const pendingBaseQty = computeBaseQuantity({
+        quantity: pendingQty,
+        unit: soi.unit,
+        baseUnit,
+        variantPackWeight: soi.variant?.packWeight
+      });
       const alreadyAllocated = Number(soi.allocatedQuantity || 0);
-      let needToAllocate = Math.max(0, pendingQty - alreadyAllocated);
+      let needToAllocate = Math.max(0, pendingBaseQty - alreadyAllocated);
       if (needToAllocate <= 0) continue;
 
       let itemId = soi.itemId;
       if (!itemId) {
         const syncedItem = await InventorySyncService.ensureItemForProduct(tx, companyId, {
           productId: soi.productId,
-          productCode: soi.productCodeSnapshot || soi.product?.productCode,
-          productName: soi.productNameSnapshot || soi.product?.productName,
-          unit: soi.unit,
-          sellingPrice: Number(soi.unitRate || 0)
+          productCode: soi.product?.productCode || soi.productCodeSnapshot,
+          productName: soi.product?.productName || soi.productNameSnapshot,
+          unit: baseUnit,
+          sellingPrice: Number(soi.product?.sellingPrice ?? soi.unitRate ?? 0)
         });
         if (syncedItem) {
           itemId = syncedItem.id;
@@ -973,7 +1023,7 @@ export class OrderService {
 
       const itemName = soi.productNameSnapshot || soi.product?.productName || soi.item?.name || 'Item';
       if (!itemId) {
-        shortages.push({ productName: itemName, required: needToAllocate, available: 0, shortfall: needToAllocate, unit: soi.unit });
+        shortages.push({ productName: itemName, required: needToAllocate, available: 0, shortfall: needToAllocate, unit: baseUnit });
         continue;
       }
 
@@ -1005,16 +1055,16 @@ export class OrderService {
           where: { id: soi.id },
           data: { allocatedQuantity: { increment: newlyAllocated } }
         });
-        allocatedItems.push({ productName: itemName, allocated: newlyAllocated, unit: soi.unit });
+        allocatedItems.push({ productName: itemName, allocated: newlyAllocated, unit: baseUnit });
       }
 
       if (needToAllocate > 0) {
         shortages.push({
           productName: itemName,
-          required: pendingQty,
+          required: pendingBaseQty,
           available: alreadyAllocated + totalAvailableForLine,
           shortfall: needToAllocate,
-          unit: soi.unit
+          unit: baseUnit
         });
       }
     }

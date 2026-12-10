@@ -73,6 +73,26 @@ router.delete(
   ProductController.deleteProduct
 );
 
+// Pack Variants
+router.post(
+  '/:id/variants',
+  authenticateToken,
+  requirePermission('INVENTORY', 'EDIT'),
+  ProductController.createProductVariant
+);
+router.put(
+  '/:id/variants/:variantId',
+  authenticateToken,
+  requirePermission('INVENTORY', 'EDIT'),
+  ProductController.updateProductVariant
+);
+router.delete(
+  '/:id/variants/:variantId',
+  authenticateToken,
+  requirePermission('INVENTORY', 'EDIT'),
+  ProductController.deleteProductVariant
+);
+
 // Recipes
 router.get(
   '/:id/recipes',
