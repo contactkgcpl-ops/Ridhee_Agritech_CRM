@@ -191,8 +191,21 @@ export class CRMService {
           },
           products: {
             include: {
+              variant: true,
               product: {
-                select: { id: true, productCode: true, productName: true, category: true, baseUnit: true, sellingPrice: true }
+                select: {
+                  id: true,
+                  productCode: true,
+                  productName: true,
+                  brand: true,
+                  category: true,
+                  baseUnit: true,
+                  sellingPrice: true,
+                  variants: {
+                    where: { isActive: true },
+                    orderBy: { packWeight: 'asc' }
+                  }
+                }
               }
             }
           },
@@ -256,8 +269,13 @@ export class CRMService {
         },
         products: {
           include: {
+            variant: true,
             product: {
               include: {
+                variants: {
+                  where: { isActive: true },
+                  orderBy: { packWeight: 'asc' }
+                },
                 recipes: {
                   where: { status: 'ACTIVE' },
                   take: 1,
@@ -345,7 +363,7 @@ export class CRMService {
       }
     });
 
-    // Link products if provided (supporting quantity, unitPrice, totalAmount)
+    // Link products if provided (supporting variantId, unit, quantity, unitPrice, totalAmount)
     if (data.products && Array.isArray(data.products) && data.products.length > 0) {
       await prisma.leadProduct.createMany({
         data: data.products.map((item: any) => {
@@ -354,6 +372,8 @@ export class CRMService {
           return {
             leadId: lead.id,
             productId: item.productId || item.id,
+            variantId: item.variantId || null,
+            unit: (item.unit || 'KG').toUpperCase(),
             quantity: qty,
             unitPrice: price,
             totalAmount: Number((qty * price).toFixed(2))
@@ -434,8 +454,27 @@ export class CRMService {
       }
     });
 
-    // Update products if provided
-    if (data.productIds && Array.isArray(data.productIds)) {
+    // Update products if provided (prefer structured products with variantId/unit/qty/price)
+    if (data.products && Array.isArray(data.products)) {
+      await prisma.leadProduct.deleteMany({ where: { leadId: id } });
+      if (data.products.length > 0) {
+        await prisma.leadProduct.createMany({
+          data: data.products.map((item: any) => {
+            const qty = Number(item.quantity) || 1;
+            const price = Number(item.unitPrice) || 0;
+            return {
+              leadId: id,
+              productId: item.productId || item.id,
+              variantId: item.variantId || null,
+              unit: (item.unit || 'KG').toUpperCase(),
+              quantity: qty,
+              unitPrice: price,
+              totalAmount: Number((qty * price).toFixed(2))
+            };
+          })
+        });
+      }
+    } else if (data.productIds && Array.isArray(data.productIds)) {
       await prisma.leadProduct.deleteMany({ where: { leadId: id } });
       if (data.productIds.length > 0) {
         await prisma.leadProduct.createMany({
@@ -598,8 +637,13 @@ export class CRMService {
       include: {
         products: {
           include: {
+            variant: true,
             product: {
               include: {
+                variants: {
+                  where: { isActive: true },
+                  orderBy: { packWeight: 'asc' }
+                },
                 recipes: {
                   where: { status: 'ACTIVE' },
                   take: 1,
@@ -681,7 +725,7 @@ export class CRMService {
       include: {
         customer: true,
         order: true,
-        products: { include: { product: true } }
+        products: { include: { product: true, variant: true } }
       }
     });
 
@@ -712,11 +756,12 @@ export class CRMService {
       if (lead.products && lead.products.length > 0) {
         items = lead.products.map((lp) => ({
           productId: lp.productId,
+          variantId: lp.variantId || undefined,
           productCodeSnapshot: lp.product.productCode,
-          productNameSnapshot: lp.product.productName,
+          productNameSnapshot: lp.variant ? `${lp.product.productName} - ${lp.variant.packLabel}` : lp.product.productName,
           quantity: Number(lp.quantity || 1),
-          unit: lp.product.baseUnit || 'KG',
-          unitRate: Number(lp.unitPrice || lp.product.sellingPrice || 0),
+          unit: lp.unit || lp.variant?.packUnit || lp.product.baseUnit || 'KG',
+          unitRate: Number(lp.unitPrice || lp.variant?.sellingPrice || lp.product.sellingPrice || 0),
           discountPercent: 0,
           taxRate: 18
         }));
