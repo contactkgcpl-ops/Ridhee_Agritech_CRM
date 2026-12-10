@@ -149,15 +149,19 @@ export const CreateOrderModal: React.FC<CreateOrderModalProps> = ({
       if (initialLead.products && initialLead.products.length > 0) {
         const leadItems: OrderItem[] = initialLead.products.map((lp: any) => {
           const qty = Number(lp.quantity || 1);
-          const rate = Number(lp.unitPrice || lp.product?.sellingPrice || 0);
+          const rate = Number(lp.unitPrice || lp.variant?.sellingPrice || lp.product?.sellingPrice || 0);
           const taxable = qty * rate;
           const tax = taxable * 0.18;
           return {
             productId: lp.productId,
+            variantId: lp.variantId || undefined,
+            variant: lp.variant || undefined,
             productCodeSnapshot: lp.product?.productCode || 'PROD',
-            productNameSnapshot: lp.product?.productName || 'Product',
+            productNameSnapshot: lp.variant
+              ? `${lp.product?.productName || 'Product'} - ${lp.variant.packLabel}`
+              : lp.product?.productName || 'Product',
             quantity: qty,
-            unit: lp.product?.baseUnit || 'KG',
+            unit: lp.unit || lp.variant?.packUnit || lp.product?.baseUnit || 'KG',
             unitRate: rate,
             discountPercent: 0,
             discountAmount: 0,

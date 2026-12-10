@@ -328,12 +328,17 @@ export const LeadDetail: React.FC<LeadDetailProps> = ({
               {/* Linked Products Cards */}
               {lead.products && lead.products.length > 0 ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {lead.products.map((lp) => {
+                  {lead.products.map((lp, idx) => {
                     const prod = lp.product;
                     const hasActiveRecipe = prod.recipes && prod.recipes.length > 0;
+                    const lineUnit = lp.unit || lp.variant?.packUnit || prod.baseUnit;
+                    const lineQty = Number(lp.quantity || 1);
+                    const equivWeight = lp.variant?.packWeight
+                      ? lineQty * Number(lp.variant.packWeight)
+                      : null;
                     return (
                       <div
-                        key={prod.id}
+                        key={lp.id || `${prod.id}-${lp.variantId || idx}`}
                         onClick={() => navigate(`/products/${prod.id}`)}
                         className="p-3.5 rounded-xl border border-blue-100 bg-blue-50/40 hover:bg-blue-50 hover:border-blue-300 transition-all cursor-pointer group flex flex-col justify-between"
                       >
@@ -352,9 +357,21 @@ export const LeadDetail: React.FC<LeadDetailProps> = ({
                               {hasActiveRecipe ? 'Recipe Configured' : 'No Recipe'}
                             </span>
                           </div>
-                          <h4 className="text-xs font-bold text-slate-900 mt-2 group-hover:text-blue-600 transition-colors">
-                            {prod.productName}
-                          </h4>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                            <h4 className="text-xs font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
+                              {prod.productName}
+                            </h4>
+                            {prod.brand && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 rounded">
+                                {prod.brand}
+                              </span>
+                            )}
+                            {lp.variant?.packLabel && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 rounded">
+                                {lp.variant.packLabel}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] text-slate-500 mt-0.5">
                             Category: {prod.category} • Base Unit: {prod.baseUnit}
                           </p>
@@ -363,7 +380,12 @@ export const LeadDetail: React.FC<LeadDetailProps> = ({
                           <div className="mt-2.5 pt-2 border-t border-blue-100/70 grid grid-cols-3 gap-2 text-[11px] font-mono bg-white/70 p-1.5 rounded-none border border-blue-100">
                             <div>
                               <span className="text-[9px] text-slate-400 block font-sans uppercase font-bold">Qty</span>
-                              <span className="font-bold text-slate-800">{lp.quantity ? `${Number(lp.quantity)} ${prod.baseUnit}` : `1 ${prod.baseUnit}`}</span>
+                              <span className="font-bold text-slate-800">{lineQty} {lineUnit}</span>
+                              {equivWeight !== null && (
+                                <span className="text-[9px] text-indigo-700 block">
+                                  ({equivWeight.toFixed(3)} {prod.baseUnit})
+                                </span>
+                              )}
                             </div>
                             <div>
                               <span className="text-[9px] text-slate-400 block font-sans uppercase font-bold">Price</span>

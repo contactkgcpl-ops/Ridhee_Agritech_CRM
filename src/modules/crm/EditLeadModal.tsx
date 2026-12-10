@@ -49,7 +49,15 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
     notes: ''
   });
 
-  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [selectedProducts, setSelectedProducts] = useState<Array<{
+    lineKey: string;
+    productId: string;
+    variantId?: string;
+    unit: string;
+    quantity: number | string;
+    unitPrice: number | string;
+    totalAmount: number;
+  }>>([]);
   const [isAddProductModalOpen, setIsAddProductModalOpen] = useState(false);
 
   const { data: availableProducts = [] } = useQuery<Product[]>({
@@ -60,9 +68,39 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
     }
   });
 
+  const handleAddLeadProd = (productId: string) => {
+    const prod = availableProducts.find((p) => p.id === productId);
+    if (!prod) return;
+    const price = Number(prod.sellingPrice || 0);
+    setSelectedProducts((prev) => [
+      ...prev,
+      {
+        lineKey: `${prod.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        productId: prod.id,
+        variantId: undefined,
+        unit: prod.baseUnit || 'KG',
+        quantity: 1,
+        unitPrice: price,
+        totalAmount: price
+      }
+    ]);
+  };
+
   const handleProductCreated = (product: Product) => {
     queryClient.invalidateQueries({ queryKey: ['availableProducts'] });
-    setSelectedProductIds((prev) => Array.from(new Set([...prev, product.id])));
+    const price = Number(product.sellingPrice || 0);
+    setSelectedProducts((prev) => [
+      ...prev,
+      {
+        lineKey: `${product.id}-${Date.now()}`,
+        productId: product.id,
+        variantId: undefined,
+        unit: product.baseUnit || 'KG',
+        quantity: 1,
+        unitPrice: price,
+        totalAmount: price
+      }
+    ]);
   };
 
   useEffect(() => {
@@ -96,9 +134,19 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
       });
 
       if (lead.products && lead.products.length > 0) {
-        setSelectedProductIds(lead.products.map((p) => p.productId));
+        setSelectedProducts(
+          lead.products.map((p, idx) => ({
+            lineKey: p.id || `${p.productId}-${p.variantId || idx}`,
+            productId: p.productId,
+            variantId: p.variantId || undefined,
+            unit: p.unit || p.variant?.packUnit || p.product?.baseUnit || 'KG',
+            quantity: Number(p.quantity || 1),
+            unitPrice: Number(p.unitPrice || p.variant?.sellingPrice || p.product?.sellingPrice || 0),
+            totalAmount: Number(p.totalAmount || 0)
+          }))
+        );
       } else {
-        setSelectedProductIds([]);
+        setSelectedProducts([]);
       }
     }
   }, [lead]);
@@ -125,12 +173,29 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
       return;
     }
 
-    const selectedProdObjects = availableProducts.filter((p) => selectedProductIds.includes(p.id));
-    const interestedNames = selectedProdObjects.map((p) => p.productName).join(', ');
+    const interestedNames = selectedProducts
+      .map((sp) => {
+        const p = availableProducts.find((item) => item.id === sp.productId);
+        const v = p?.variants?.find((vr) => vr.id === sp.variantId);
+        return v && p ? `${p.productName} (${v.packLabel})` : p?.productName || '';
+      })
+      .filter(Boolean)
+      .join(', ');
+
+    const computedOrderVal = selectedProducts.reduce((s, sp) => s + (Number(sp.totalAmount) || 0), 0);
 
     updateMutation.mutate({
       ...formData,
-      productIds: selectedProductIds,
+      expectedOrderValue: computedOrderVal > 0 ? computedOrderVal : formData.expectedOrderValue,
+      products: selectedProducts.map((sp) => ({
+        productId: sp.productId,
+        variantId: sp.variantId || undefined,
+        unit: sp.unit,
+        quantity: Number(sp.quantity) || 1,
+        unitPrice: Number(sp.unitPrice) || 0,
+        totalAmount: Number(sp.totalAmount) || 0
+      })),
+      productIds: Array.from(new Set(selectedProducts.map((sp) => sp.productId))),
       interestedIn: interestedNames || formData.interestedIn
     });
   };
@@ -269,26 +334,116 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
                 </button>
               </div>
 
-              {/* Selected Product Badges */}
-              {selectedProductIds.length > 0 && (
-                <div className="flex flex-wrap gap-2 mb-2.5">
-                  {selectedProductIds.map((pId) => {
-                    const p = availableProducts.find((item) => item.id === pId);
+              {/* Selected Product Lines with Pack Size, Qty & Price */}
+              {selectedProducts.length > 0 && (
+                <div className="space-y-2 mb-2.5">
+                  {selectedProducts.map((sp) => {
+                    const p = availableProducts.find((item) => item.id === sp.productId);
+                    const variants = (p?.variants || []).filter((v) => v.isActive !== false);
                     return (
-                      <span
-                        key={pId}
-                        className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-white text-blue-800 border border-blue-200 shadow-2xs"
+                      <div
+                        key={sp.lineKey}
+                        className="p-2.5 rounded-lg bg-white border border-blue-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs"
                       >
-                        <span className="font-mono text-[10px] text-blue-500 font-bold">{p?.productCode || 'PRD'}</span>
-                        <span>{p?.productName || pId}</span>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedProductIds((prev) => prev.filter((id) => id !== pId))}
-                          className="p-0.5 hover:bg-blue-100 rounded text-blue-500 hover:text-red-600 transition-colors"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </span>
+                        <div className="sm:col-span-5">
+                          <div className="font-semibold text-slate-900">
+                            {p?.productName || sp.productId}
+                          </div>
+                          <span className="font-mono text-[10px] text-blue-500 font-bold">
+                            {p?.productCode || 'PRD'} • Base: {p?.baseUnit || 'KG'}
+                          </span>
+                          {variants.length > 0 && (
+                            <select
+                              value={sp.variantId || ''}
+                              onChange={(e) => {
+                                const vId = e.target.value;
+                                const v = variants.find((vr) => vr.id === vId);
+                                setSelectedProducts((prev) =>
+                                  prev.map((row) => {
+                                    if (row.lineKey !== sp.lineKey) return row;
+                                    const q = Number(row.quantity) || 1;
+                                    const nextPrice = v ? Number(v.sellingPrice) : Number(p?.sellingPrice || 0);
+                                    return {
+                                      ...row,
+                                      variantId: v ? v.id : undefined,
+                                      unit: v ? (v.packUnit || 'PACK') : (p?.baseUnit || 'KG'),
+                                      unitPrice: nextPrice,
+                                      totalAmount: Math.round(q * nextPrice * 100) / 100
+                                    };
+                                  })
+                                );
+                              }}
+                              className="mt-1 w-full px-2 py-1 text-[11px] font-semibold bg-indigo-50 text-indigo-900 border border-indigo-200 rounded"
+                            >
+                              <option value="">
+                                Loose / Bulk ({p?.baseUnit || 'KG'}) — ₹{Number(p?.sellingPrice || 0).toFixed(2)}/{p?.baseUnit || 'KG'}
+                              </option>
+                              {variants.map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  Pack: {v.packLabel} ({Number(v.packWeight).toFixed(3)} {p?.baseUnit || 'KG'}) — ₹{Number(v.sellingPrice).toFixed(2)}/{v.packUnit || 'PACK'}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                        <div className="sm:col-span-3 flex items-center space-x-1">
+                          <input
+                            type="number"
+                            min="0.001"
+                            step="any"
+                            value={sp.quantity}
+                            onChange={(e) => {
+                              const q = parseFloat(e.target.value) || 0;
+                              setSelectedProducts((prev) =>
+                                prev.map((row) =>
+                                  row.lineKey === sp.lineKey
+                                    ? {
+                                        ...row,
+                                        quantity: e.target.value,
+                                        totalAmount: Math.round(q * (Number(row.unitPrice) || 0) * 100) / 100
+                                      }
+                                    : row
+                                )
+                              );
+                            }}
+                            className="w-20 px-2 py-1 text-xs font-mono font-bold text-right border border-slate-300 rounded"
+                          />
+                          <span className="text-[10px] font-bold text-slate-500">{sp.unit}</span>
+                        </div>
+                        <div className="sm:col-span-3 flex items-center space-x-1">
+                          <span className="text-slate-500">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={sp.unitPrice}
+                            onChange={(e) => {
+                              const rate = parseFloat(e.target.value) || 0;
+                              setSelectedProducts((prev) =>
+                                prev.map((row) =>
+                                  row.lineKey === sp.lineKey
+                                    ? {
+                                        ...row,
+                                        unitPrice: e.target.value,
+                                        totalAmount: Math.round((Number(row.quantity) || 0) * rate * 100) / 100
+                                      }
+                                    : row
+                                )
+                              );
+                            }}
+                            className="w-24 px-2 py-1 text-xs font-mono font-bold border border-blue-300 rounded"
+                          />
+                        </div>
+                        <div className="sm:col-span-1 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedProducts((prev) => prev.filter((row) => row.lineKey !== sp.lineKey))}
+                            className="p-1 hover:bg-red-50 rounded text-slate-400 hover:text-red-600 transition-colors"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -300,20 +455,18 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
                 onChange={(e) => {
                   if (e.target.value === '__NEW__') {
                     setIsAddProductModalOpen(true);
-                  } else if (e.target.value && !selectedProductIds.includes(e.target.value)) {
-                    setSelectedProductIds([...selectedProductIds, e.target.value]);
+                  } else if (e.target.value) {
+                    handleAddLeadProd(e.target.value);
                   }
                 }}
                 className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500/20"
               >
                 <option value="">-- Click to add products from catalog --</option>
-                {availableProducts
-                  .filter((p) => !selectedProductIds.includes(p.id))
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.productName} ({p.productCode}) • {p.category} [{p.baseUnit}]
-                    </option>
-                  ))}
+                {availableProducts.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.brand ? `[${p.brand}] ` : ''}{p.productName} ({p.productCode}) • {p.category} [{p.baseUnit}] {p.variants && p.variants.length > 0 ? `(${p.variants.length} Packs)` : ''}
+                  </option>
+                ))}
                 <option value="__NEW__" className="text-blue-700 font-semibold bg-blue-50">
                   + Add New Product to Master...
                 </option>

@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { Assignee } from './types';
-import { Product } from '../products/types';
+import { Product, ProductVariant } from '../products/types';
 import { AddProductModal } from '../products/AddProductModal';
 
 interface AddLeadModalProps {
@@ -31,12 +31,20 @@ interface AddLeadModalProps {
 }
 
 interface LeadSelectedProduct {
+  lineKey: string;
   productId: string;
+  variantId?: string;
+  packLabel?: string;
+  packWeight?: number;
+  packagingCost?: number;
   productName: string;
+  brand?: string | null;
   productCode: string;
   baseUnit: string;
+  unit: string;
+  variants: ProductVariant[];
   rawMaterialCost: number;
-  actualPrice: number; // Product master sellingPrice
+  actualPrice: number; // Product or Pack standard sellingPrice
   unitPrice: number | string; // User-editable price for this lead
   quantity: number | string; // User-entered quantity
   total: number; // quantity * unitPrice
@@ -119,8 +127,8 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
   const handleAddProduct = (productId: string) => {
     const prod = availableProducts.find((p) => p.id === productId);
     if (!prod) return;
-    if (selectedProducts.some((p) => p.productId === productId)) return;
 
+    const activeVariants = (prod.variants || []).filter((v) => v.isActive !== false);
     const actualPrice = Number(prod.sellingPrice) || 0;
     const rawMaterialCost = Number(prod.rawMaterialCost) || 0;
     const initialQty = 1;
@@ -130,10 +138,18 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
     setSelectedProducts((prev) => [
       ...prev,
       {
+        lineKey: `${prod.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         productId: prod.id,
+        variantId: undefined,
+        packLabel: undefined,
+        packWeight: undefined,
+        packagingCost: 0,
         productName: prod.productName,
+        brand: prod.brand || null,
         productCode: prod.productCode,
         baseUnit: prod.baseUnit || 'KG',
+        unit: prod.baseUnit || 'KG',
+        variants: activeVariants,
         rawMaterialCost,
         actualPrice,
         unitPrice,
@@ -143,10 +159,58 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
     ]);
   };
 
-  const handleProductLineChange = (productId: string, field: 'quantity' | 'unitPrice', val: string | number) => {
+  const handleVariantChange = (lineKey: string, variantId: string) => {
     setSelectedProducts((prev) =>
       prev.map((item) => {
-        if (item.productId !== productId) return item;
+        if (item.lineKey !== lineKey) return item;
+        const prod = availableProducts.find((p) => p.id === item.productId);
+        const variants = item.variants.length > 0 ? item.variants : (prod?.variants || []).filter((v) => v.isActive !== false);
+        const variant = variants.find((v) => v.id === variantId);
+        const q = parseFloat(String(item.quantity)) || 1;
+
+        if (variant) {
+          const packCost = Number(
+            variant.totalCost ??
+              Number(variant.packWeight || 0) * Number(prod?.rawMaterialCost || item.rawMaterialCost || 0) +
+                Number(variant.packagingCost || 0)
+          );
+          const packPrice = Number(variant.sellingPrice || 0);
+          return {
+            ...item,
+            variantId: variant.id,
+            packLabel: variant.packLabel,
+            packWeight: Number(variant.packWeight || 0),
+            packagingCost: Number(variant.packagingCost || 0),
+            unit: variant.packUnit || 'PACK',
+            rawMaterialCost: packCost,
+            actualPrice: packPrice,
+            unitPrice: packPrice,
+            total: Math.round(q * packPrice * 100) / 100
+          };
+        }
+
+        const baseCost = Number(prod?.rawMaterialCost || 0);
+        const basePrice = Number(prod?.sellingPrice || 0);
+        return {
+          ...item,
+          variantId: undefined,
+          packLabel: undefined,
+          packWeight: undefined,
+          packagingCost: 0,
+          unit: item.baseUnit,
+          rawMaterialCost: baseCost,
+          actualPrice: basePrice,
+          unitPrice: basePrice,
+          total: Math.round(q * basePrice * 100) / 100
+        };
+      })
+    );
+  };
+
+  const handleProductLineChange = (lineKey: string, field: 'quantity' | 'unitPrice', val: string | number) => {
+    setSelectedProducts((prev) =>
+      prev.map((item) => {
+        if (item.lineKey !== lineKey) return item;
 
         const updated = { ...item, [field]: val };
         const q = parseFloat(String(field === 'quantity' ? val : item.quantity)) || 0;
@@ -157,8 +221,8 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
     );
   };
 
-  const handleRemoveProduct = (productId: string) => {
-    setSelectedProducts((prev) => prev.filter((p) => p.productId !== productId));
+  const handleRemoveProduct = (lineKey: string) => {
+    setSelectedProducts((prev) => prev.filter((p) => p.lineKey !== lineKey));
   };
 
   const handleProductCreated = (product: Product) => {
@@ -240,18 +304,22 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
   const handleSubmit = (ignoreDuplicate = false) => {
     if (!validate()) return;
 
-    const interestedNames = selectedProducts.map((p) => p.productName).join(', ');
+    const interestedNames = selectedProducts
+      .map((p) => (p.packLabel ? `${p.productName} (${p.packLabel})` : p.productName))
+      .join(', ');
 
     createLeadMutation.mutate({
       data: {
         ...formData,
         products: selectedProducts.map((p) => ({
           productId: p.productId,
+          variantId: p.variantId || undefined,
+          unit: p.unit || p.baseUnit,
           quantity: Number(p.quantity) || 1,
           unitPrice: Number(p.unitPrice) || 0,
           totalAmount: p.total
         })),
-        productIds: selectedProducts.map((p) => p.productId),
+        productIds: Array.from(new Set(selectedProducts.map((p) => p.productId))),
         interestedIn: interestedNames || formData.interestedIn || 'General Products',
         expectedOrderValue: totalOrderValue > 0 ? totalOrderValue : (formData.expectedOrderValue ? Number(formData.expectedOrderValue) : 0),
         estimatedBudget: formData.estimatedBudget ? Number(formData.estimatedBudget) : totalOrderValue
@@ -590,13 +658,11 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
                     className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-none focus:outline-none focus:ring-1 focus:ring-blue-500 font-medium cursor-pointer"
                   >
                     <option value="">-- Click to select a product from catalog --</option>
-                    {availableProducts
-                      .filter((p) => !selectedProducts.some((sp) => sp.productId === p.id))
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.productName} ({p.productCode}) • Catalog Price: ₹{Number(p.sellingPrice || 0).toLocaleString()} / {p.baseUnit} {Number(p.rawMaterialCost) > 0 ? `[RM Cost: ₹${Number(p.rawMaterialCost).toFixed(2)}]` : ''}
-                        </option>
-                      ))}
+                    {availableProducts.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.brand ? `[${p.brand}] ` : ''}{p.productName} ({p.productCode}) • ₹{Number(p.sellingPrice || 0).toLocaleString()} / {p.baseUnit} {p.variants && p.variants.length > 0 ? `[${p.variants.length} Pack Sizes]` : ''}
+                      </option>
+                    ))}
                     <option value="__NEW__" className="text-blue-700 font-semibold bg-blue-50">
                       + Create New Product in Catalog...
                     </option>
@@ -609,8 +675,8 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
                     <table className="w-full text-left text-xs border-collapse">
                       <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[10px] border-b border-slate-200">
                         <tr>
-                          <th className="px-3 py-2">Product</th>
-                          <th className="px-3 py-2 w-28">RM Cost</th>
+                          <th className="px-3 py-2 min-w-[210px]">Product &amp; Pack Size</th>
+                          <th className="px-3 py-2 w-28">Est. Cost</th>
                           <th className="px-3 py-2 w-28">Actual Price</th>
                           <th className="px-3 py-2 w-32">Quantity *</th>
                           <th className="px-3 py-2 w-36">Lead Price (₹ / unit) *</th>
@@ -619,13 +685,44 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {selectedProducts.map((p) => (
-                          <tr key={p.productId} className="hover:bg-slate-50/70">
+                        {selectedProducts.map((p) => {
+                          const packWeightTotal = p.packWeight
+                            ? Number(p.quantity || 0) * p.packWeight
+                            : null;
+                          const prodFromCatalog = availableProducts.find((ap) => ap.id === p.productId);
+                          const variants = p.variants.length > 0
+                            ? p.variants
+                            : (prodFromCatalog?.variants || []).filter((v) => v.isActive !== false);
+                          return (
+                          <tr key={p.lineKey} className="hover:bg-slate-50/70">
                             <td className="px-3 py-2.5">
-                              <div className="font-semibold text-slate-900">{p.productName}</div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-slate-900">{p.productName}</span>
+                                {p.brand && (
+                                  <span className="px-1.5 py-0.5 text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                    {p.brand}
+                                  </span>
+                                )}
+                              </div>
                               <div className="font-mono text-[10px] text-blue-600 font-bold">
                                 {p.productCode} • Base: {p.baseUnit}
                               </div>
+                              {variants.length > 0 && (
+                                <select
+                                  value={p.variantId || ''}
+                                  onChange={(e) => handleVariantChange(p.lineKey, e.target.value)}
+                                  className="mt-1.5 w-full px-2 py-1 text-[11px] font-semibold bg-indigo-50/80 text-indigo-900 border border-indigo-200 rounded-none focus:outline-none focus:border-indigo-500"
+                                >
+                                  <option value="">
+                                    Loose / Bulk ({p.baseUnit}) — ₹{Number(prodFromCatalog?.sellingPrice ?? p.actualPrice).toFixed(2)}/{p.baseUnit}
+                                  </option>
+                                  {variants.map((v) => (
+                                    <option key={v.id} value={v.id}>
+                                      Pack: {v.packLabel} ({Number(v.packWeight).toFixed(3)} {p.baseUnit}) — ₹{Number(v.sellingPrice).toFixed(2)}/{v.packUnit || 'PACK'}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
                             </td>
                             <td className="px-3 py-2.5 font-mono text-slate-600 text-[11px]">
                               {p.rawMaterialCost > 0 ? (
@@ -647,11 +744,16 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
                                   min="0.001"
                                   step="any"
                                   value={p.quantity}
-                                  onChange={(e) => handleProductLineChange(p.productId, 'quantity', e.target.value)}
+                                  onChange={(e) => handleProductLineChange(p.lineKey, 'quantity', e.target.value)}
                                   className="w-20 px-2 py-1 text-xs font-mono font-bold text-right bg-white border border-slate-300 rounded-none focus:outline-none focus:ring-1 focus:ring-blue-500"
                                 />
-                                <span className="text-[10px] font-bold text-slate-500 font-mono">{p.baseUnit}</span>
+                                <span className="text-[10px] font-bold text-slate-500 font-mono">{p.unit}</span>
                               </div>
+                              {packWeightTotal !== null && (
+                                <span className="text-[10px] font-mono text-indigo-700 block mt-0.5">
+                                  = {packWeightTotal.toFixed(3)} {p.baseUnit}
+                                </span>
+                              )}
                             </td>
                             <td className="px-3 py-2.5">
                               <div className="flex items-center space-x-1">
@@ -661,7 +763,7 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
                                   min="0"
                                   step="any"
                                   value={p.unitPrice}
-                                  onChange={(e) => handleProductLineChange(p.productId, 'unitPrice', e.target.value)}
+                                  onChange={(e) => handleProductLineChange(p.lineKey, 'unitPrice', e.target.value)}
                                   className="w-24 px-2 py-1 text-xs font-mono font-bold bg-white border border-blue-300 rounded-none focus:outline-none focus:ring-1 focus:ring-blue-600 text-slate-900"
                                   title="Editable order price for this lead"
                                 />
@@ -678,7 +780,7 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
                             <td className="px-2 py-2.5 text-center">
                               <button
                                 type="button"
-                                onClick={() => handleRemoveProduct(p.productId)}
+                                onClick={() => handleRemoveProduct(p.lineKey)}
                                 className="p-1 text-slate-400 hover:text-red-600 rounded-none transition-colors"
                                 title="Remove product"
                               >
@@ -686,7 +788,8 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
                               </button>
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                       <tfoot className="bg-slate-50 border-t-2 border-slate-300">
                         <tr>

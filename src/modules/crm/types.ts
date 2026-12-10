@@ -82,18 +82,42 @@ export interface LeadProductItem {
   id?: string;
   leadId?: string;
   productId: string;
+  variantId?: string | null;
+  unit?: string;
   quantity?: number;
   unitPrice?: number;
   totalAmount?: number;
+  variant?: {
+    id: string;
+    packLabel: string;
+    packWeight: number;
+    packUnit: string;
+    packagingCost: number;
+    sellingPrice: number;
+    sku?: string | null;
+  } | null;
   product: {
     id: string;
     productCode: string;
     productName: string;
+    brand?: string | null;
     category: string;
     baseUnit: string;
     sellingPrice?: number;
     rawMaterialCost?: number;
     recipeStatus?: string;
+    variants?: Array<{
+      id: string;
+      packLabel: string;
+      packWeight: number;
+      packUnit: string;
+      packagingCost: number;
+      sellingPrice: number;
+      sku?: string | null;
+      rawMaterialCost?: number;
+      totalCost?: number;
+      isActive?: boolean;
+    }>;
     recipes?: Array<{
       id: string;
       status: string;

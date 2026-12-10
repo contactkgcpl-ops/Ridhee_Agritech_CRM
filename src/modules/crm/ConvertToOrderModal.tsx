@@ -171,12 +171,12 @@ export const ConvertToOrderModal: React.FC<ConvertToOrderModalProps> = ({
                     Transferred Products ({lead.products.length}):
                   </span>
                   <div className="flex flex-wrap gap-1.5 justify-end">
-                    {lead.products.map((lp) => (
+                    {lead.products.map((lp, idx) => (
                       <span
-                        key={lp.productId}
+                        key={lp.id || `${lp.productId}-${lp.variantId || idx}`}
                         className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-blue-800 border border-blue-200 shadow-2xs"
                       >
-                        {lp.product?.productCode} — {lp.product?.productName}
+                        {lp.product?.productCode} — {lp.product?.productName}{lp.variant?.packLabel ? ` (${lp.variant.packLabel})` : ''} × {Number(lp.quantity || 1)} {lp.unit || lp.product?.baseUnit || 'KG'}
                       </span>
                     ))}
                   </div>
