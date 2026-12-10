@@ -40,6 +40,8 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
       productName: string;
       productCode: string;
       unit: string;
+      baseUnit: string;
+      packWeightPerUnit: number;
       orderedQty: number;
       alreadyDispatched: number;
       remainingQty: number;
@@ -66,13 +68,24 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
       const remaining = Math.max(0, ordered - already);
       const avail = Number(it.stockInfo?.availableStock ?? it.stockInfo?.totalStock ?? 0);
       const batches = it.stockInfo?.batches || [];
+      const unit = it.unit || 'KG';
+      const baseUnit = it.stockInfo?.baseUnit || it.product?.baseUnit || unit;
+      const packWeightPerUnit = it.variant?.packWeight
+        ? Number(it.variant.packWeight)
+        : baseUnit.toUpperCase() === 'KG' && ['GM', 'GRAM', 'G'].includes(unit.toUpperCase())
+        ? 0.001
+        : baseUnit.toUpperCase() === 'LITRE' && unit.toUpperCase() === 'ML'
+        ? 0.001
+        : 1;
       return {
         salesOrderItemId: it.id,
         itemId: it.itemId || it.stockInfo?.itemId || null,
         productId: it.productId || null,
         productName: it.productNameSnapshot || it.product?.productName || 'Product',
         productCode: it.productCodeSnapshot || it.product?.productCode || 'SKU',
-        unit: it.unit || 'KG',
+        unit,
+        baseUnit,
+        packWeightPerUnit,
         orderedQty: ordered,
         alreadyDispatched: already,
         remainingQty: remaining,
@@ -286,7 +299,8 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
               {items.map((it, idx) => {
                 const whBatches = it.batches.filter((b) => !warehouseId || b.warehouseId === warehouseId);
                 const whStock = whBatches.reduce((s, b) => s + Number(b.quantity || 0), 0);
-                const short = it.dispatchQty > whStock;
+                const baseDispatchQty = Math.round(it.dispatchQty * it.packWeightPerUnit * 1000) / 1000;
+                const short = baseDispatchQty > whStock;
 
                 return (
                   <div key={idx} className="p-3 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
@@ -310,17 +324,17 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                       {whStock > 0 ? (
                         <span className="inline-flex items-center space-x-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-1">
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{whStock} {it.unit} Ready</span>
+                          <span>{whStock} {it.baseUnit} Ready</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center space-x-1 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1">
                           <AlertTriangle className="w-3.5 h-3.5" />
-                          <span>0 {it.unit} Ready (Uses Recipe RM if any)</span>
+                          <span>0 {it.baseUnit} Ready (Uses Recipe RM if any)</span>
                         </span>
                       )}
                       {short && whStock > 0 && (
                         <p className="text-[10px] text-amber-700 mt-1">
-                          {whStock} {it.unit} ready + {(it.dispatchQty - whStock).toFixed(2)} {it.unit} via Recipe RM
+                          {whStock} {it.baseUnit} ready + {(baseDispatchQty - whStock).toFixed(3)} {it.baseUnit} via Recipe RM
                         </p>
                       )}
                     </div>
@@ -341,7 +355,7 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                         <option value="">Auto FIFO ({whBatches.length} batches)</option>
                         {whBatches.map((b) => (
                           <option key={b.id} value={b.id}>
-                            {b.batchNumber} (Qty: {b.quantity})
+                            {b.batchNumber} (Qty: {b.quantity} {it.baseUnit})
                           </option>
                         ))}
                       </select>
@@ -349,7 +363,7 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
 
                     <div className="sm:col-span-2">
                       <label className="block text-[10px] font-bold text-slate-700 mb-0.5">
-                        Dispatch Qty *
+                        Dispatch ({it.unit}) *
                       </label>
                       <input
                         type="number"
@@ -366,6 +380,11 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                           short ? 'border-rose-400 bg-rose-50 text-rose-700' : 'border-slate-300'
                         }`}
                       />
+                      {it.packWeightPerUnit !== 1 && (
+                        <p className="text-[10px] font-mono text-indigo-700 text-right mt-0.5">
+                          = {baseDispatchQty.toFixed(3)} {it.baseUnit}
+                        </p>
+                      )}
                     </div>
                   </div>
                 );

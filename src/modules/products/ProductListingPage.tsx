@@ -56,7 +56,8 @@ export const ProductListingPage: React.FC<ProductListingPageProps> = ({
     totalProducts: 0,
     totalActive: 0,
     totalInactive: 0,
-    categories: []
+    categories: [],
+    brands: []
   });
   const [productPagination, setProductPagination] = useState<ProductPagination>({
     total: 0,
@@ -67,6 +68,7 @@ export const ProductListingPage: React.FC<ProductListingPageProps> = ({
   const [prodLoading, setProdLoading] = useState(true);
   const [prodSearch, setProdSearch] = useState('');
   const [prodCategory, setProdCategory] = useState('ALL');
+  const [prodBrand, setProdBrand] = useState('ALL');
   const [prodStatus, setProdStatus] = useState('ALL');
 
   // ==========================================
@@ -129,6 +131,7 @@ export const ProductListingPage: React.FC<ProductListingPageProps> = ({
       };
       if (prodSearch.trim()) params.search = prodSearch.trim();
       if (prodCategory !== 'ALL') params.category = prodCategory;
+      if (prodBrand !== 'ALL') params.brand = prodBrand;
       if (prodStatus !== 'ALL') params.status = prodStatus;
 
       const res = await api.get('/products', { params });
@@ -180,7 +183,7 @@ export const ProductListingPage: React.FC<ProductListingPageProps> = ({
 
   useEffect(() => {
     fetchProducts(1);
-  }, [prodCategory, prodStatus]);
+  }, [prodCategory, prodBrand, prodStatus]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -417,6 +420,24 @@ export const ProductListingPage: React.FC<ProductListingPageProps> = ({
                 </select>
               </div>
 
+              {(productMetrics.brands || []).length > 0 && (
+                <div className="flex items-center space-x-1.5 bg-slate-50 px-2.5 py-1.5 rounded-none border border-slate-300">
+                  <span className="text-xs text-slate-500">Brand:</span>
+                  <select
+                    value={prodBrand}
+                    onChange={(e) => setProdBrand(e.target.value)}
+                    className="text-xs text-slate-700 bg-transparent border-0 focus:ring-0 cursor-pointer"
+                  >
+                    <option value="ALL">All Brands</option>
+                    {(productMetrics.brands || []).map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div className="flex items-center space-x-1.5 bg-slate-50 px-2.5 py-1.5 rounded-none border border-slate-300">
                 <span className="text-xs text-slate-500">Status:</span>
                 <select
@@ -497,8 +518,18 @@ export const ProductListingPage: React.FC<ProductListingPageProps> = ({
                         </td>
 
                         <td className="py-2.5 px-4">
-                          <div className="font-semibold text-slate-900 group-hover:text-blue-600 transition-colors">
-                            {product.productName}
+                          <div className="font-semibold text-slate-900 group-hover:text-blue-600 transition-colors flex flex-wrap items-center gap-1.5">
+                            <span>{product.productName}</span>
+                            {product.brand && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300 rounded-none">
+                                {product.brand}
+                              </span>
+                            )}
+                            {product.variants && product.variants.length > 0 && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-none">
+                                {product.variants.length} Pack{product.variants.length > 1 ? 's' : ''}
+                              </span>
+                            )}
                           </div>
                         </td>
 

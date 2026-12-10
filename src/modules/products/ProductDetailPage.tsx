@@ -15,10 +15,12 @@ import {
   Check,
   Edit3,
   Loader2,
-  Scale
+  Scale,
+  Tag,
+  X
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { Product, ProductRecipe, ProductRecipeItem, RawMaterialItem } from './types';
+import { Product, ProductRecipe, ProductRecipeItem, ProductVariant, RawMaterialItem } from './types';
 import { AddRawMaterialModal } from './AddRawMaterialModal';
 import { EditProductModal } from './EditProductModal';
 import { calculateRecipeTotal } from './recipeUtils';
@@ -76,6 +78,130 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
   const [recipeStatus, setRecipeStatus] = useState<'ACTIVE' | 'DRAFT' | 'INACTIVE'>('ACTIVE');
   const [recipeRemarks, setRecipeRemarks] = useState<string>('');
   const [rows, setRows] = useState<DraftRow[]>([]);
+
+  // Pack Size / Variant Manager State
+  const [isVariantFormOpen, setIsVariantFormOpen] = useState(false);
+  const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
+  const [varPackLabel, setVarPackLabel] = useState('');
+  const [varWeightValue, setVarWeightValue] = useState('200');
+  const [varWeightUnit, setVarWeightUnit] = useState('GM');
+  const [varPackUnit, setVarPackUnit] = useState('PACK');
+  const [varPackagingCost, setVarPackagingCost] = useState('0');
+  const [varIsCustomPrice, setVarIsCustomPrice] = useState(false);
+  const [varSellingPrice, setVarSellingPrice] = useState('');
+  const [varSku, setVarSku] = useState('');
+  const [varSaving, setVarSaving] = useState(false);
+  const [varError, setVarError] = useState<string | null>(null);
+
+  const computeVarPackWeightInBase = (val: string, u: string, targetBaseUnit: string): number => {
+    const q = parseFloat(val) || 0;
+    const fromU = u.toUpperCase();
+    const toU = (targetBaseUnit || 'KG').toUpperCase();
+    if (toU === 'KG' && (fromU === 'GM' || fromU === 'GRAM' || fromU === 'G')) return q / 1000;
+    if (toU === 'GM' && fromU === 'KG') return q * 1000;
+    if (toU === 'LITRE' && fromU === 'ML') return q / 1000;
+    if (toU === 'ML' && fromU === 'LITRE') return q * 1000;
+    return q;
+  };
+
+  const resetVariantForm = () => {
+    setEditingVariantId(null);
+    setVarPackLabel('');
+    setVarWeightValue('200');
+    setVarWeightUnit(product?.baseUnit === 'LITRE' ? 'ML' : 'GM');
+    setVarPackUnit('PACK');
+    setVarPackagingCost('0');
+    setVarIsCustomPrice(false);
+    setVarSellingPrice('');
+    setVarSku('');
+    setVarError(null);
+  };
+
+  const applyPackPreset = (label: string, wVal: string, wUnit: string, pUnit: string) => {
+    setEditingVariantId(null);
+    setVarPackLabel(label);
+    setVarWeightValue(wVal);
+    setVarWeightUnit(wUnit);
+    setVarPackUnit(pUnit);
+    setVarIsCustomPrice(false);
+    setVarError(null);
+    setIsVariantFormOpen(true);
+  };
+
+  const startEditVariant = (v: ProductVariant) => {
+    setEditingVariantId(v.id);
+    setVarPackLabel(v.packLabel);
+    const bUnit = (product?.baseUnit || 'KG').toUpperCase();
+    const pw = Number(v.packWeight || 0);
+    if (bUnit === 'KG' && pw > 0 && pw < 1) {
+      setVarWeightValue(String(Math.round(pw * 1000 * 100) / 100));
+      setVarWeightUnit('GM');
+    } else if (bUnit === 'LITRE' && pw > 0 && pw < 1) {
+      setVarWeightValue(String(Math.round(pw * 1000 * 100) / 100));
+      setVarWeightUnit('ML');
+    } else {
+      setVarWeightValue(String(pw));
+      setVarWeightUnit(bUnit);
+    }
+    setVarPackUnit(v.packUnit || 'PACK');
+    setVarPackagingCost(String(Number(v.packagingCost || 0)));
+    setVarIsCustomPrice(Boolean(v.isCustomPrice));
+    setVarSellingPrice(String(Number(v.sellingPrice || 0)));
+    setVarSku(v.sku || '');
+    setVarError(null);
+    setIsVariantFormOpen(true);
+  };
+
+  const handleSaveVariant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!varPackLabel.trim()) {
+      setVarError('Pack Label is required (e.g. 200 GM Pouch)');
+      return;
+    }
+    const wNum = parseFloat(varWeightValue);
+    if (!wNum || wNum <= 0) {
+      setVarError('Pack Weight must be greater than 0');
+      return;
+    }
+    try {
+      setVarSaving(true);
+      setVarError(null);
+      const payload = {
+        packLabel: varPackLabel.trim(),
+        weightValue: wNum,
+        weightUnit: varWeightUnit,
+        packUnit: varPackUnit.trim().toUpperCase() || 'PACK',
+        packagingCost: parseFloat(varPackagingCost) || 0,
+        isCustomPrice: varIsCustomPrice,
+        sellingPrice: varIsCustomPrice ? (parseFloat(varSellingPrice) || 0) : undefined,
+        sku: varSku.trim() || undefined
+      };
+      if (editingVariantId) {
+        await api.put(`/products/${productId}/variants/${editingVariantId}`, payload);
+        setSuccessMsg('Pack size updated successfully');
+      } else {
+        await api.post(`/products/${productId}/variants`, payload);
+        setSuccessMsg('Pack size added successfully');
+      }
+      resetVariantForm();
+      setIsVariantFormOpen(false);
+      await fetchProduct();
+    } catch (err: any) {
+      setVarError(err.response?.data?.message || err.message || 'Failed to save pack size');
+    } finally {
+      setVarSaving(false);
+    }
+  };
+
+  const handleDeleteVariant = async (variantId: string) => {
+    try {
+      await api.delete(`/products/${productId}/variants/${variantId}`);
+      setSuccessMsg('Pack size removed');
+      await fetchProduct();
+    } catch (err: any) {
+      setError(err.response?.data?.message || err.message || 'Failed to delete pack size');
+    }
+  };
 
   // Load product and raw materials
   const fetchProduct = async () => {
@@ -296,10 +422,15 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
               <Package className="w-7 h-7" />
             </div>
             <div>
-              <div className="flex items-center space-x-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-xl font-bold text-slate-900 tracking-tight">
                   {product.productName}
                 </h1>
+                {product.brand && (
+                  <span className="text-xs px-2.5 py-0.5 rounded-md bg-amber-50 text-amber-800 font-bold border border-amber-200">
+                    {product.brand}
+                  </span>
+                )}
                 <span className="font-mono text-xs px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold border border-slate-200">
                   {product.productCode}
                 </span>
@@ -378,6 +509,370 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
           <span>{successMsg}</span>
         </div>
       )}
+
+      {/* ============================================================== */}
+      {/* PACK SIZES & PACKAGING CHARGES (RETAIL / PACKET SKUS)          */}
+      {/* ============================================================== */}
+      {(() => {
+        const bUnit = (product.baseUnit || 'KG').toUpperCase();
+        const basePrice = Number(product.sellingPrice || 0);
+        const rmCostPerBase = Number(product.rawMaterialCost || 0);
+        const previewWeight = computeVarPackWeightInBase(varWeightValue, varWeightUnit, bUnit);
+        const previewPackCost = parseFloat(varPackagingCost) || 0;
+        const previewAutoPrice = Math.round((previewWeight * basePrice + previewPackCost) * 100) / 100;
+        const previewFinalPrice = varIsCustomPrice ? (parseFloat(varSellingPrice) || 0) : previewAutoPrice;
+        const previewRmCost = Math.round(previewWeight * rmCostPerBase * 100) / 100;
+        const previewTotalCost = Math.round((previewRmCost + previewPackCost) * 100) / 100;
+        const previewNetProfit = Math.round((previewFinalPrice - previewTotalCost) * 100) / 100;
+
+        return (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-slate-50/60">
+              <div className="flex items-center space-x-3">
+                <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100">
+                  <Tag className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Pack Sizes &amp; Packaging Charges
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Base 1 {bUnit} Price: <span className="font-mono font-bold text-slate-800">₹{basePrice.toFixed(2)}</span> • Auto Pack Price = (Pack Weight × Base Price) + Packaging Charge
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500 mr-1">Quick Add:</span>
+                {bUnit === 'KG' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => applyPackPreset('200 GM Pouch', '200', 'GM', 'PACK')}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md transition-colors"
+                    >
+                      + 200 GM
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyPackPreset('250 GM Pouch', '250', 'GM', 'PACK')}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md transition-colors"
+                    >
+                      + 250 GM
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyPackPreset('500 GM Pouch', '500', 'GM', 'PACK')}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md transition-colors"
+                    >
+                      + 500 GM
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyPackPreset('1 KG Pack', '1', 'KG', 'PACK')}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md transition-colors"
+                    >
+                      + 1 KG
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyPackPreset('2.5 KG (2500 GM) Bag', '2500', 'GM', 'PACK')}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md transition-colors"
+                    >
+                      + 2500 GM
+                    </button>
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetVariantForm();
+                    setIsVariantFormOpen(true);
+                  }}
+                  className="inline-flex items-center space-x-1 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors ml-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Custom Pack</span>
+                </button>
+              </div>
+            </div>
+
+            {isVariantFormOpen && (
+              <form onSubmit={handleSaveVariant} className="p-5 bg-indigo-50/40 border-b border-indigo-100 space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-indigo-950 uppercase tracking-wider">
+                    {editingVariantId ? 'Edit Pack Size & Packaging' : 'Add New Pack Size'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsVariantFormOpen(false);
+                      resetVariantForm();
+                    }}
+                    className="p-1 text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {varError && (
+                  <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md">
+                    {varError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                  <div className="lg:col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Pack Label <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={varPackLabel}
+                      onChange={(e) => setVarPackLabel(e.target.value)}
+                      placeholder="e.g. 200 GM Pouch, 2.5 KG Jar"
+                      className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Net Weight <span className="text-red-500">*</span>
+                    </label>
+                    <div className="flex">
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.001"
+                        required
+                        value={varWeightValue}
+                        onChange={(e) => setVarWeightValue(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-l-md font-mono font-bold focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                      />
+                      <select
+                        value={varWeightUnit}
+                        onChange={(e) => setVarWeightUnit(e.target.value)}
+                        className="px-2 py-1.5 text-xs bg-slate-100 border border-l-0 border-slate-300 rounded-r-md font-semibold text-slate-700"
+                      >
+                        <option value="GM">GM</option>
+                        <option value="KG">KG</option>
+                        <option value="ML">ML</option>
+                        <option value="LITRE">LTR</option>
+                        <option value="PCS">PCS</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Billing Unit
+                    </label>
+                    <select
+                      value={varPackUnit}
+                      onChange={(e) => setVarPackUnit(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md font-semibold"
+                    >
+                      <option value="PACK">PACK</option>
+                      <option value="POUCH">POUCH</option>
+                      <option value="JAR">JAR</option>
+                      <option value="BOX">BOX</option>
+                      <option value="BAG">BAG</option>
+                      <option value="PCS">PCS</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Packaging Charge (₹)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={varPackagingCost}
+                      onChange={(e) => setVarPackagingCost(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md font-mono font-bold focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-semibold text-slate-700">
+                        Final Price (₹)
+                      </label>
+                      <label className="inline-flex items-center space-x-1 text-[10px] font-semibold text-indigo-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={varIsCustomPrice}
+                          onChange={(e) => {
+                            setVarIsCustomPrice(e.target.checked);
+                            if (e.target.checked && !varSellingPrice) {
+                              setVarSellingPrice(String(previewAutoPrice));
+                            }
+                          }}
+                          className="rounded border-slate-300 text-indigo-600"
+                        />
+                        <span>Custom</span>
+                      </label>
+                    </div>
+                    {varIsCustomPrice ? (
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={varSellingPrice}
+                        onChange={(e) => setVarSellingPrice(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-indigo-400 rounded-md font-mono font-bold text-indigo-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                      />
+                    ) : (
+                      <div className="px-2.5 py-1.5 text-xs bg-emerald-50 border border-emerald-200 rounded-md font-mono font-bold text-emerald-800">
+                        ₹{previewAutoPrice.toFixed(2)} <span className="text-[10px] font-normal">(Auto)</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-indigo-100/80">
+                  <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-600">
+                    <span>
+                      Weight in Base: <strong className="font-mono text-slate-900">{previewWeight.toFixed(3)} {bUnit}</strong>
+                    </span>
+                    <span>
+                      Material Cost: <strong className="font-mono text-slate-900">₹{previewRmCost.toFixed(2)}</strong>
+                    </span>
+                    <span>
+                      + Packaging: <strong className="font-mono text-slate-900">₹{previewPackCost.toFixed(2)}</strong>
+                    </span>
+                    <span>
+                      = Total Cost: <strong className="font-mono text-slate-900">₹{previewTotalCost.toFixed(2)}</strong>
+                    </span>
+                    <span>
+                      Net Profit:{' '}
+                      <strong className={`font-mono ${previewNetProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                        ₹{previewNetProfit.toFixed(2)} / {varPackUnit}
+                      </strong>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center space-x-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsVariantFormOpen(false);
+                        resetVariantForm();
+                      }}
+                      className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={varSaving}
+                      className="inline-flex items-center space-x-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-md disabled:opacity-50"
+                    >
+                      {varSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                      <span>{editingVariantId ? 'Update Pack' : 'Save Pack'}</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500 bg-slate-50/70">
+                    <th className="py-2.5 px-5">Pack Size &amp; SKU</th>
+                    <th className="py-2.5 px-4 text-right">Net Weight ({bUnit})</th>
+                    <th className="py-2.5 px-4 text-right">Material Cost</th>
+                    <th className="py-2.5 px-4 text-right">Packaging Charge</th>
+                    <th className="py-2.5 px-4 text-right">Total Cost</th>
+                    <th className="py-2.5 px-4 text-right">Selling Price / Pack</th>
+                    <th className="py-2.5 px-4 text-right">Net Profit</th>
+                    <th className="py-2.5 px-5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {(!product.variants || product.variants.length === 0) ? (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-slate-400">
+                        No pack sizes configured yet. Customers can still order in loose <strong>{bUnit}</strong>, or click <strong>+ 200 GM / + 250 GM / + 2500 GM</strong> above to add retail packets with packaging charges.
+                      </td>
+                    </tr>
+                  ) : (
+                    product.variants.map((v) => (
+                      <tr key={v.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-5">
+                          <div className="font-bold text-slate-900">{v.packLabel}</div>
+                          <div className="text-[10px] font-mono text-slate-500">
+                            {v.sku || 'No SKU'} • Unit: {v.packUnit}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-semibold text-slate-700">
+                          {Number(v.packWeight).toFixed(3)} {bUnit}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-slate-600">
+                          ₹{Number(v.rawMaterialCost || 0).toFixed(2)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-amber-700 font-semibold">
+                          ₹{Number(v.packagingCost || 0).toFixed(2)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-semibold text-slate-800">
+                          ₹{Number(v.totalCost || 0).toFixed(2)}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <span className="font-mono font-bold text-slate-900">
+                            ₹{Number(v.sellingPrice || 0).toFixed(2)}
+                          </span>
+                          <span
+                            className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                              v.isCustomPrice
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-100 text-emerald-800'
+                            }`}
+                          >
+                            {v.isCustomPrice ? 'Custom' : 'Auto'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-bold">
+                          <span className={Number(v.netProfit || 0) >= 0 ? 'text-emerald-700' : 'text-red-600'}>
+                            ₹{Number(v.netProfit || 0).toFixed(2)}
+                          </span>
+                          <span className="block text-[10px] font-normal text-slate-400">
+                            {Number(v.marginPct || 0).toFixed(1)}%
+                          </span>
+                        </td>
+                        <td className="py-3 px-5 text-right">
+                          <div className="flex items-center justify-end space-x-1.5">
+                            <button
+                              type="button"
+                              onClick={() => startEditVariant(v)}
+                              className="p-1.5 text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 rounded-md border border-slate-200 transition-colors"
+                              title="Edit Pack Size"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteVariant(v.id)}
+                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md border border-slate-200 transition-colors"
+                              title="Delete Pack Size"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ============================================================== */}
       {/* PRODUCT RECIPE MANAGEMENT SECTION */}

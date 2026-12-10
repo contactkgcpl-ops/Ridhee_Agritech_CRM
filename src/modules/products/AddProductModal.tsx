@@ -64,6 +64,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   // Product Fields
   // ----------------------------------------------------
   const [productName, setProductName] = useState('');
+  const [brand, setBrand] = useState('');
   const [productCode, setProductCode] = useState('');
   const [category, setCategory] = useState(initialCategory || 'General');
   const [baseUnit, setBaseUnit] = useState('KG');
@@ -147,6 +148,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
 
   const resetForm = () => {
     setProductName('');
+    setBrand('');
     setProductCode('');
     setCategory('General');
     setBaseUnit('KG');
@@ -217,6 +219,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
 
         const payload = {
           productName: productName.trim(),
+          brand: brand.trim() || undefined,
           productCode: productCode.trim() || undefined,
           category: category.trim() || 'General',
           baseUnit: baseUnit.toUpperCase(),
@@ -270,6 +273,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
       // 1. Create Finished Product
       const prodPayload = {
         productName: productName.trim(),
+        brand: brand.trim() || undefined,
         productCode: productCode.trim() || undefined,
         category: category.trim() || 'General',
         baseUnit: baseUnit.toUpperCase(),
@@ -539,7 +543,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
             <form onSubmit={handleProceedProduct} className="p-6 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Product Name */}
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Product Name <span className="text-red-500">*</span>
                   </label>
@@ -548,7 +552,21 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                     required
                     value={productName}
                     onChange={(e) => setProductName(e.target.value)}
-                    placeholder="e.g. Spicy Masala, Garam Masala Premium, Tomato Sauce"
+                    placeholder="e.g. Red Chilli Powder, Garam Masala"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-none focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-600 transition-all"
+                  />
+                </div>
+
+                {/* Brand Name (Multi-Brand Support) */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Brand <span className="text-slate-400 font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={brand}
+                    onChange={(e) => setBrand(e.target.value)}
+                    placeholder="e.g. Salvin, Royal Spice"
                     className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-none focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-600 transition-all"
                   />
                 </div>
@@ -701,6 +719,11 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
                   </span>
                   <h3 className="text-sm font-bold text-white flex items-center space-x-2">
                     <span>{productName}</span>
+                    {brand.trim() && (
+                      <span className="text-[11px] px-2 py-0.5 bg-amber-500/20 text-amber-200 border border-amber-400/40 rounded-none font-semibold">
+                        {brand.trim()}
+                      </span>
+                    )}
                     <span className="text-xs px-2 py-0.5 bg-blue-600/40 text-blue-300 border border-blue-400/30 rounded-none font-mono">
                       Base: 1 {baseUnit} Finished Product
                     </span>

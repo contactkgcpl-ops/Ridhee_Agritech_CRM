@@ -532,6 +532,8 @@ export const OrderDetailPage: React.FC = () => {
                   const dispatched = Number(it.dispatchedQuantity || 0);
                   const allocated = Number(it.allocatedQuantity || 0);
                   const avail = Number(it.stockInfo?.availableStock ?? 0);
+                  const baseUnit = it.stockInfo?.baseUnit || it.product?.baseUnit || it.unit || 'KG';
+                  const baseQty = Number(it.baseQuantity ?? ordered);
                   const remaining = Math.max(0, ordered - dispatched);
                   const sufficient = it.stockInfo?.isStockSufficient !== false;
 
@@ -539,23 +541,40 @@ export const OrderDetailPage: React.FC = () => {
                     <tr key={it.id || idx} className="hover:bg-slate-50/60">
                       <td className="p-3 font-bold text-slate-400">{idx + 1}</td>
                       <td className="p-3">
-                        <p className="font-bold text-slate-800">{it.productNameSnapshot || it.product?.productName}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-bold text-slate-800">{it.productNameSnapshot || it.product?.productName}</p>
+                          {it.product?.brand && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                              {it.product.brand}
+                            </span>
+                          )}
+                          {it.variant?.packLabel && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              {it.variant.packLabel}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[10px] font-mono text-slate-400">
                           {it.productCodeSnapshot || it.product?.productCode || 'PROD'}
                         </p>
                       </td>
                       <td className="p-3 text-right font-mono font-bold text-slate-900">
-                        {ordered.toLocaleString()}
+                        <div>{ordered.toLocaleString()}</div>
+                        {(it.variant || it.unit !== baseUnit) && (
+                          <div className="text-[10px] font-normal text-slate-500">
+                            ({baseQty.toFixed(3)} {baseUnit})
+                          </div>
+                        )}
                       </td>
                       <td className="p-3 text-right font-mono">
                         <span className={`font-bold ${avail > 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                          {avail.toLocaleString()} {it.unit}
+                          {avail.toLocaleString()} {baseUnit}
                         </span>
                       </td>
                       <td className="p-3 text-right font-mono text-xs">
-                        <span className="text-blue-700 font-semibold">{allocated} Res</span>
+                        <span className="text-blue-700 font-semibold">{allocated} {baseUnit} Res</span>
                         <span className="text-slate-300 mx-1">/</span>
-                        <span className="text-indigo-700 font-bold">{dispatched} Disp</span>
+                        <span className="text-indigo-700 font-bold">{dispatched} {it.unit} Disp</span>
                       </td>
                       <td className="p-3 text-slate-600">{it.unit}</td>
                       <td className="p-3 text-right font-mono text-slate-700">
@@ -576,7 +595,7 @@ export const OrderDetailPage: React.FC = () => {
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                            SHORT {it.stockInfo?.shortfallQty} {it.unit}
+                            SHORT {it.stockInfo?.shortfallQty} {baseUnit}
                           </span>
                         )}
                       </td>

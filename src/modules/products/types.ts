@@ -54,11 +54,33 @@ export interface ProductRecipe {
   updatedAt: string;
 }
 
+export interface ProductVariant {
+  id: string;
+  companyId: string;
+  productId: string;
+  packLabel: string;
+  sku?: string | null;
+  packWeight: number;
+  packUnit: string;
+  packagingCost: number;
+  sellingPrice: number;
+  isCustomPrice: boolean;
+  isActive: boolean;
+  autoSellingPrice?: number;
+  rawMaterialCost?: number;
+  totalCost?: number;
+  netProfit?: number;
+  marginPct?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface Product {
   id: string;
   companyId: string;
   productCode: string;
   productName: string;
+  brand?: string | null;
   category: string;
   description?: string;
   baseUnit: string;
@@ -69,6 +91,7 @@ export interface Product {
   status: 'ACTIVE' | 'INACTIVE';
   hasRecipe?: boolean;
   recipeStatus?: 'Available' | 'Draft' | 'Not Added';
+  variants?: ProductVariant[];
   activeRecipe?: ProductRecipe | null;
   recipes?: ProductRecipe[];
   _count?: {
@@ -92,5 +115,6 @@ export interface ProductMetrics {
   totalActive: number;
   totalInactive: number;
   categories: string[];
+  brands?: string[];
 }
 

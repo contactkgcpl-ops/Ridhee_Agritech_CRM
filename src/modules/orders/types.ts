@@ -1,10 +1,12 @@
 export interface OrderItemStockInfo {
   itemId?: string | null;
+  baseUnit?: string;
   totalStock: number;
   availableStock: number;
   allocatedForOrder: number;
   dispatchedQty: number;
   pendingQty: number;
+  pendingBaseQty?: number;
   shortfallQty: number;
   isStockSufficient: boolean;
   batches?: Array<{
@@ -22,10 +24,12 @@ export interface OrderItemStockInfo {
 export interface OrderItem {
   id?: string;
   productId?: string | null;
+  variantId?: string | null;
   itemId?: string | null;
   productCodeSnapshot?: string | null;
   productNameSnapshot: string;
   quantity: number;
+  baseQuantity?: number;
   allocatedQuantity?: number;
   dispatchedQuantity?: number;
   unit: string;
@@ -38,13 +42,36 @@ export interface OrderItem {
   totalAmount: number;
   remarks?: string | null;
   stockInfo?: OrderItemStockInfo;
+  variant?: {
+    id: string;
+    packLabel: string;
+    packWeight: number;
+    packUnit: string;
+    packagingCost: number;
+    sellingPrice: number;
+    sku?: string | null;
+  } | null;
   product?: {
     id: string;
     productCode: string;
     productName: string;
+    brand?: string | null;
     category: string;
     baseUnit: string;
     sellingPrice: number;
+    rawMaterialCost?: number;
+    variants?: Array<{
+      id: string;
+      packLabel: string;
+      packWeight: number;
+      packUnit: string;
+      packagingCost: number;
+      sellingPrice: number;
+      sku?: string | null;
+      rawMaterialCost?: number;
+      totalCost?: number;
+      isActive?: boolean;
+    }>;
     recipes?: Array<{
       id: string;
       version: string;

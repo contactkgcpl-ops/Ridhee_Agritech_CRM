@@ -234,10 +234,13 @@ export const CreateOrderModal: React.FC<CreateOrderModalProps> = ({
         setItems(
           orderToEdit.items.map((it: any) => ({
             productId: it.productId,
+            variantId: it.variantId || undefined,
+            variant: it.variant || undefined,
             itemId: it.itemId,
             productCodeSnapshot: it.productCodeSnapshot || it.product?.productCode || 'PROD',
             productNameSnapshot: it.productNameSnapshot || it.product?.productName || 'Product',
             quantity: Number(it.quantity || 1),
+            baseQuantity: it.baseQuantity !== undefined ? Number(it.baseQuantity) : undefined,
             unit: it.unit || 'KG',
             unitRate: Number(it.unitRate || 0),
             discountPercent: Number(it.discountPercent || 0),
@@ -362,12 +365,34 @@ export const CreateOrderModal: React.FC<CreateOrderModalProps> = ({
         const prod = products.find((p: any) => p.id === value);
         if (prod) {
           cur.productId = prod.id;
+          cur.variantId = undefined;
+          cur.variant = undefined;
           cur.itemId = prod.itemId || undefined;
           cur.productCodeSnapshot = prod.productCode;
           cur.productNameSnapshot = prod.productName;
           cur.unit = prod.baseUnit || 'KG';
           cur.unitRate = Number(prod.sellingPrice || 0);
           cur.product = prod;
+        }
+      }
+
+      // If variantId changed, apply Pack Size + Packaging Pricing (or reset to Loose base unit)
+      if (field === 'variantId') {
+        const prod = products.find((p: any) => p.id === cur.productId) || cur.product;
+        const variants = prod?.variants || [];
+        const variant = variants.find((v: any) => v.id === value);
+        if (variant && prod) {
+          cur.variantId = variant.id;
+          cur.variant = variant;
+          cur.unit = variant.packUnit || 'PACK';
+          cur.unitRate = Number(variant.sellingPrice || 0);
+          cur.productNameSnapshot = `${prod.productName} - ${variant.packLabel}`;
+        } else if (prod) {
+          cur.variantId = undefined;
+          cur.variant = undefined;
+          cur.unit = prod.baseUnit || 'KG';
+          cur.unitRate = Number(prod.sellingPrice || 0);
+          cur.productNameSnapshot = prod.productName;
         }
       }
 
@@ -597,6 +622,7 @@ export const CreateOrderModal: React.FC<CreateOrderModalProps> = ({
 
       items: items.map((it) => ({
         productId: it.productId || undefined,
+        variantId: it.variantId || undefined,
         productCodeSnapshot: it.productCodeSnapshot || it.product?.productCode || undefined,
         productNameSnapshot: it.productNameSnapshot || it.product?.productName || 'Product Item',
         quantity: Number(it.quantity),
@@ -931,10 +957,33 @@ export const CreateOrderModal: React.FC<CreateOrderModalProps> = ({
                             <option value="">-- Custom / Select Product --</option>
                             {products.map((p: any) => (
                               <option key={p.id} value={p.id}>
-                                {p.productName} ({p.productCode}) — Stock: {Number(p.availableStock ?? p.currentStock ?? 0)} {p.baseUnit || 'KG'}
+                                {p.brand ? `[${p.brand}] ` : ''}{p.productName} ({p.productCode}) — Stock: {Number(p.availableStock ?? p.currentStock ?? 0)} {p.baseUnit || 'KG'}
                               </option>
                             ))}
                           </select>
+
+                          {(() => {
+                            const matchedProd = products.find((p: any) => p.id === item.productId);
+                            const variants = (matchedProd?.variants || []).filter((v: any) => v.isActive !== false);
+                            if (!matchedProd || variants.length === 0) return null;
+                            return (
+                              <select
+                                value={item.variantId || ''}
+                                onChange={(e) => handleItemChange(idx, 'variantId', e.target.value)}
+                                className="w-full text-[11px] p-1 bg-indigo-50/70 border border-indigo-200 rounded-none mb-1 font-semibold text-indigo-900 focus:outline-none focus:border-indigo-500"
+                              >
+                                <option value="">
+                                  Loose / Bulk ({matchedProd.baseUnit || 'KG'}) — ₹{Number(matchedProd.sellingPrice || 0).toFixed(2)}/{matchedProd.baseUnit || 'KG'}
+                                </option>
+                                {variants.map((v: any) => (
+                                  <option key={v.id} value={v.id}>
+                                    Pack: {v.packLabel} ({Number(v.packWeight).toFixed(3)} {matchedProd.baseUnit || 'KG'}) — ₹{Number(v.sellingPrice).toFixed(2)}/{v.packUnit || 'PACK'}
+                                  </option>
+                                ))}
+                              </select>
+                            );
+                          })()}
+
                           <input
                             type="text"
                             required
@@ -946,21 +995,57 @@ export const CreateOrderModal: React.FC<CreateOrderModalProps> = ({
                           {(() => {
                             const matchedProd = products.find((p: any) => p.id === item.productId);
                             if (!matchedProd) return null;
+                            const baseU = (matchedProd.baseUnit || 'KG').toUpperCase();
+                            const itemU = (item.unit || baseU).toUpperCase();
+                            const variants = matchedProd.variants || [];
+                            const matchedVariant = variants.find((v: any) => v.id === item.variantId) || item.variant;
+                            const qty = Number(item.quantity || 0);
+                            const equivBaseQty = matchedVariant
+                              ? qty * Number(matchedVariant.packWeight || 0)
+                              : baseU === 'KG' && ['GM', 'GRAM', 'G'].includes(itemU)
+                              ? qty / 1000
+                              : baseU === 'LITRE' && itemU === 'ML'
+                              ? qty / 1000
+                              : qty;
                             const avail = Number(matchedProd.availableStock ?? matchedProd.currentStock ?? 0);
-                            const req = Number(item.quantity || 0);
-                            const ok = avail >= req;
+                            const ok = avail >= equivBaseQty;
+
+                            const unitCost = matchedVariant
+                              ? Number(matchedVariant.totalCost || (Number(matchedVariant.packWeight || 0) * Number(matchedProd.rawMaterialCost || 0) + Number(matchedVariant.packagingCost || 0)))
+                              : baseU === 'KG' && ['GM', 'GRAM', 'G'].includes(itemU)
+                              ? Number(matchedProd.rawMaterialCost || 0) / 1000
+                              : Number(matchedProd.rawMaterialCost || 0);
+                            const unitRateNum = Number(item.unitRate || 0);
+                            const unitProfit = unitRateNum - unitCost;
+
                             return (
-                              <span
-                                className={`inline-block mt-1 mr-1 text-[10px] font-semibold px-1.5 py-0.5 border ${
-                                  ok
-                                    ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-                                    : 'text-amber-700 bg-amber-50 border-amber-200'
-                                }`}
-                              >
-                                {ok
-                                  ? `In Stock: ${avail} ${matchedProd.baseUnit || 'KG'}`
-                                  : `Low Stock: ${avail} ${matchedProd.baseUnit || 'KG'} avail (Need ${req})`}
-                              </span>
+                              <div className="mt-1 flex flex-wrap items-center gap-1">
+                                <span
+                                  className={`inline-block text-[10px] font-semibold px-1.5 py-0.5 border ${
+                                    ok
+                                      ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                                      : 'text-amber-700 bg-amber-50 border-amber-200'
+                                  }`}
+                                >
+                                  {matchedVariant || itemU !== baseU
+                                    ? `Weight: ${equivBaseQty.toFixed(3)} ${baseU} • `
+                                    : ''}
+                                  {ok
+                                    ? `In Stock: ${avail} ${baseU}`
+                                    : `Low Stock: ${avail} ${baseU} (Need ${equivBaseQty.toFixed(3)})`}
+                                </span>
+                                {unitCost > 0 && (
+                                  <span
+                                    className={`inline-block text-[10px] font-semibold px-1.5 py-0.5 border ${
+                                      unitProfit >= 0
+                                        ? 'text-slate-700 bg-slate-50 border-slate-200'
+                                        : 'text-red-700 bg-red-50 border-red-200'
+                                    }`}
+                                  >
+                                    Cost: ₹{unitCost.toFixed(2)} • Margin: ₹{unitProfit.toFixed(2)}/{itemU}
+                                  </span>
+                                )}
+                              </div>
                             );
                           })()}
                           {item.product?.recipes && item.product.recipes.length > 0 && (
