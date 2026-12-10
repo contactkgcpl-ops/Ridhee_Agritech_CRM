@@ -28,7 +28,6 @@ export const EditRawMaterialModal: React.FC<EditRawMaterialModalProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [unit, setUnit] = useState('KG');
-  const [standardCost, setStandardCost] = useState('');
   const [categoryName, setCategoryName] = useState('Raw Materials');
 
   const [loading, setLoading] = useState(false);
@@ -38,7 +37,6 @@ export const EditRawMaterialModal: React.FC<EditRawMaterialModalProps> = ({
     if (item) {
       setName(item.name || '');
       setUnit(item.unit || 'KG');
-      setStandardCost(item.standardCost !== undefined && item.standardCost !== null ? String(item.standardCost) : '');
       setCategoryName(item.category?.name || 'Raw Materials');
       setError(null);
     }
@@ -60,7 +58,6 @@ export const EditRawMaterialModal: React.FC<EditRawMaterialModalProps> = ({
       const res = await api.put(`/products/raw-materials/${item.id}`, {
         name: name.trim(),
         unit: unit.toUpperCase(),
-        standardCost: standardCost ? Number(standardCost) : 0,
         categoryName: categoryName.trim() || 'Raw Materials'
       });
 
@@ -154,31 +151,16 @@ export const EditRawMaterialModal: React.FC<EditRawMaterialModalProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Standard Cost (₹ / unit)
+                Category
               </label>
               <input
-                type="number"
-                step="any"
-                min="0"
-                value={standardCost}
-                onChange={(e) => setStandardCost(e.target.value)}
-                placeholder="0.00"
+                type="text"
+                value={categoryName}
+                onChange={(e) => setCategoryName(e.target.value)}
+                placeholder="e.g. Spices, Raw Materials, Packaging"
                 className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-none focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:border-emerald-600 transition-all"
               />
             </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Category
-            </label>
-            <input
-              type="text"
-              value={categoryName}
-              onChange={(e) => setCategoryName(e.target.value)}
-              placeholder="e.g. Spices, Raw Materials, Packaging"
-              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-none focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:border-emerald-600 transition-all"
-            />
           </div>
 
           {item._count && item._count.recipeItems > 0 && (

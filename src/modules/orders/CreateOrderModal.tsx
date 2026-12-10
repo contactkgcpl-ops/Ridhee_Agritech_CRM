@@ -56,9 +56,9 @@ export const CreateOrderModal: React.FC<CreateOrderModalProps> = ({
   });
 
   const { data: products = [] } = useQuery({
-    queryKey: ['orderProductsCatalog'],
+    queryKey: ['orderProductsCatalogFG'],
     queryFn: async () => {
-      const res = await api.get('/products', { params: { limit: 100 } });
+      const res = await api.get('/products', { params: { limit: 200, status: 'ACTIVE', salesAllowed: 'true' } });
       return res.data?.data || res.data?.products || [];
     }
   });
@@ -981,7 +981,7 @@ export const CreateOrderModal: React.FC<CreateOrderModalProps> = ({
                                 </option>
                                 {variants.map((v: any) => (
                                   <option key={v.id} value={v.id}>
-                                    Pack: {v.packLabel} ({Number(v.packWeight).toFixed(3)} {matchedProd.baseUnit || 'KG'}) — ₹{Number(v.sellingPrice).toFixed(2)}/{v.packUnit || 'PACK'}
+                                    {v.sku ? `[${v.sku}] ` : ''}{v.packLabel} ({Number(v.packWeight).toFixed(3)} {matchedProd.baseUnit || 'KG'}) — ₹{Number(v.sellingPrice).toFixed(2)}/{v.packUnit || 'PACK'}
                                   </option>
                                 ))}
                               </select>
@@ -1014,14 +1014,6 @@ export const CreateOrderModal: React.FC<CreateOrderModalProps> = ({
                             const avail = Number(matchedProd.availableStock ?? matchedProd.currentStock ?? 0);
                             const ok = avail >= equivBaseQty;
 
-                            const unitCost = matchedVariant
-                              ? Number(matchedVariant.totalCost || (Number(matchedVariant.packWeight || 0) * Number(matchedProd.rawMaterialCost || 0) + Number(matchedVariant.packagingCost || 0)))
-                              : baseU === 'KG' && ['GM', 'GRAM', 'G'].includes(itemU)
-                              ? Number(matchedProd.rawMaterialCost || 0) / 1000
-                              : Number(matchedProd.rawMaterialCost || 0);
-                            const unitRateNum = Number(item.unitRate || 0);
-                            const unitProfit = unitRateNum - unitCost;
-
                             return (
                               <div className="mt-1 flex flex-wrap items-center gap-1">
                                 <span
@@ -1038,15 +1030,9 @@ export const CreateOrderModal: React.FC<CreateOrderModalProps> = ({
                                     ? `In Stock: ${avail} ${baseU}`
                                     : `Low Stock: ${avail} ${baseU} (Need ${equivBaseQty.toFixed(3)})`}
                                 </span>
-                                {unitCost > 0 && (
-                                  <span
-                                    className={`inline-block text-[10px] font-semibold px-1.5 py-0.5 border ${
-                                      unitProfit >= 0
-                                        ? 'text-slate-700 bg-slate-50 border-slate-200'
-                                        : 'text-red-700 bg-red-50 border-red-200'
-                                    }`}
-                                  >
-                                    Cost: ₹{unitCost.toFixed(2)} • Margin: ₹{unitProfit.toFixed(2)}/{itemU}
+                                {matchedVariant?.sku && (
+                                  <span className="inline-block text-[10px] font-mono font-semibold px-1.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                    SKU: {matchedVariant.sku}
                                   </span>
                                 )}
                               </div>
@@ -1054,7 +1040,7 @@ export const CreateOrderModal: React.FC<CreateOrderModalProps> = ({
                           })()}
                           {item.product?.recipes && item.product.recipes.length > 0 && (
                             <span className="inline-block mt-1 text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.2 border border-emerald-200">
-                              Recipe BOM Available (v{item.product.recipes[0].version})
+                              Recipe / BOM Configured
                             </span>
                           )}
                         </td>

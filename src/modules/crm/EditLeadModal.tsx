@@ -61,9 +61,9 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
   const [isAddProductModalOpen, setIsAddProductModalOpen] = useState(false);
 
   const { data: availableProducts = [] } = useQuery<Product[]>({
-    queryKey: ['availableProducts'],
+    queryKey: ['availableProductsFG'],
     queryFn: async () => {
-      const res = await api.get('/products', { params: { limit: 100, status: 'ACTIVE' } });
+      const res = await api.get('/products', { params: { limit: 200, status: 'ACTIVE', salesAllowed: 'true' } });
       return res.data.products || [];
     }
   });

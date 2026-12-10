@@ -213,7 +213,7 @@ export const PurchaseDashboardTab: React.FC<PurchaseDashboardTabProps> = ({ onNa
 
         {/* KPI 6: Rejected Material Value */}
         <div
-          onClick={() => onNavigateTab('inspections')}
+          onClick={() => onNavigateTab('returns')}
           className="bg-white p-3.5 border border-slate-200 hover:border-blue-400 cursor-pointer shadow-xs transition-all space-y-1"
         >
           <div className="flex justify-between items-center text-slate-500">
@@ -221,7 +221,7 @@ export const PurchaseDashboardTab: React.FC<PurchaseDashboardTabProps> = ({ onNa
             <AlertOctagon className="w-4 h-4 text-rose-600" />
           </div>
           <div className="text-xl font-bold text-rose-700">₹{(kpis.rejectedMaterialValue || 0).toLocaleString()}</div>
-          <div className="text-[10px] text-rose-600 font-semibold">QC Failed / Quarantined</div>
+          <div className="text-[10px] text-rose-600 font-semibold">Damaged / Returned</div>
         </div>
 
         {/* KPI 7: Purchase Returns */}

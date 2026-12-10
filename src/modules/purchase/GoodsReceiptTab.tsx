@@ -193,26 +193,20 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
   // Metrics
   const totalGRNs = grns.length;
   const approvedGRNs = grns.filter((g: any) => g.status === 'APPROVED').length;
-  const pendingQC = grns.filter((g: any) => g.qcStatus === 'PENDING' || g.status === 'PENDING_QC').length;
 
   return (
     <div className="space-y-4">
       {/* Top Metrics Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div className="bg-white p-3.5 border border-slate-200">
           <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Goods Receipts</div>
           <div className="text-xl font-bold text-slate-900 mt-1">{totalGRNs}</div>
           <div className="text-[11px] text-slate-400 mt-0.5">Physical consignments</div>
         </div>
         <div className="bg-white p-3.5 border border-emerald-200 bg-emerald-50/20">
-          <div className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider">Processed & Stocked</div>
+          <div className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider">Processed &amp; Stocked</div>
           <div className="text-xl font-bold text-emerald-800 mt-1">{approvedGRNs}</div>
           <div className="text-[11px] text-emerald-600 mt-0.5">In usable warehouse stock</div>
-        </div>
-        <div className="bg-white p-3.5 border border-amber-200 bg-amber-50/20">
-          <div className="text-[11px] font-semibold text-amber-700 uppercase tracking-wider">Pending Quality QC</div>
-          <div className="text-xl font-bold text-amber-800 mt-1">{pendingQC}</div>
-          <div className="text-[11px] text-amber-600 mt-0.5">Awaiting QA clearance</div>
         </div>
         <div className="bg-white p-3.5 border border-blue-200 bg-blue-50/20">
           <div className="text-[11px] font-semibold text-blue-700 uppercase tracking-wider">Warehouse Locations</div>
@@ -252,7 +246,6 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
           >
             <option value="">All Statuses</option>
             <option value="APPROVED">Approved / Stocked</option>
-            <option value="PENDING_QC">Pending QC</option>
             <option value="REJECTED">Rejected</option>
           </select>
 
@@ -302,7 +295,6 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
               <th className="py-2.5 px-3">Supplier</th>
               <th className="py-2.5 px-3">Challan / Vehicle</th>
               <th className="py-2.5 px-3 text-right">Items & Qty</th>
-              <th className="py-2.5 px-3 text-center">QC Status</th>
               <th className="py-2.5 px-3 text-center">GRN Status</th>
               <th className="py-2.5 px-3 text-right">Actions</th>
             </tr>
@@ -310,11 +302,11 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
           <tbody className="divide-y divide-slate-100">
             {isLoading ? (
               <tr>
-                <td colSpan={9} className="py-8 text-center text-slate-400">Loading Goods Receipt records...</td>
+                <td colSpan={8} className="py-8 text-center text-slate-400">Loading Goods Receipt records...</td>
               </tr>
             ) : grns.length === 0 ? (
               <tr>
-                <td colSpan={9} className="py-8 text-center text-slate-400">
+                <td colSpan={8} className="py-8 text-center text-slate-400">
                   No Goods Receipt Notes found. Use "Receive Goods" to record inbound deliveries.
                 </td>
               </tr>
@@ -352,15 +344,6 @@ export const GoodsReceiptTab: React.FC<GoodsReceiptTabProps> = ({ onNavigateTab,
                       {totalRejected > 0 && (
                         <div className="text-[10px] text-rose-600 font-medium">{totalRejected} Rejected</div>
                       )}
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      <span className={`px-2 py-0.5 text-[10px] font-semibold ${
-                        grn.qcStatus === 'PASSED' ? 'bg-emerald-100 text-emerald-800' :
-                        grn.qcStatus === 'FAILED' ? 'bg-rose-100 text-rose-800' :
-                        'bg-amber-100 text-amber-800'
-                      }`}>
-                        {grn.qcStatus || 'PASSED'}
-                      </span>
                     </td>
                     <td className="py-2.5 px-3 text-center">
                       <StatusBadge status={grn.status} />

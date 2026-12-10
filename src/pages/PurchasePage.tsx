@@ -22,7 +22,6 @@ import { VendorProductsTab } from '../modules/purchase/VendorProductsTab';
 import { PurchaseRequisitionsTab } from '../modules/purchase/PurchaseRequisitionsTab';
 import { PurchaseOrdersTab } from '../modules/purchase/PurchaseOrdersTab';
 import { GoodsReceiptTab } from '../modules/purchase/GoodsReceiptTab';
-import { QualityInspectionTab } from '../modules/purchase/QualityInspectionTab';
 import { PurchaseReturnsTab } from '../modules/purchase/PurchaseReturnsTab';
 import { VendorRefundsTab } from '../modules/purchase/VendorRefundsTab';
 import { PurchaseReportsTab } from '../modules/purchase/PurchaseReportsTab';
@@ -40,7 +39,6 @@ export const PurchasePage: React.FC = () => {
     'requisitions',
     'orders',
     'grn',
-    'inspections',
     'returns',
     'refunds',
     'reports'
@@ -62,7 +60,6 @@ export const PurchasePage: React.FC = () => {
     { key: 'requisitions', label: 'Purchase Requisitions', icon: FileText },
     { key: 'orders', label: 'Purchase Orders', icon: ShoppingBag },
     { key: 'grn', label: 'Goods Receipt (GRN)', icon: PackageCheck },
-    { key: 'inspections', label: 'Quality Inspection', icon: ShieldCheck },
     { key: 'returns', label: 'Purchase Returns', icon: RotateCcw },
     { key: 'refunds', label: 'Vendor Refunds', icon: DollarSign },
     { key: 'reports', label: 'Purchase Reports', icon: FileBarChart }
@@ -106,7 +103,6 @@ export const PurchasePage: React.FC = () => {
         {currentTab === 'requisitions' && <PurchaseRequisitionsTab onNavigateTab={handleTabChange} />}
         {currentTab === 'orders' && <PurchaseOrdersTab onNavigateTab={handleTabChange} />}
         {currentTab === 'grn' && <GoodsReceiptTab onNavigateTab={handleTabChange} navigationParams={navParams} />}
-        {currentTab === 'inspections' && <QualityInspectionTab />}
         {currentTab === 'returns' && <PurchaseReturnsTab onNavigateTab={handleTabChange} navigationParams={navParams} />}
         {currentTab === 'refunds' && <VendorRefundsTab onNavigateTab={handleTabChange} navigationParams={navParams} />}
         {currentTab === 'reports' && <PurchaseReportsTab />}

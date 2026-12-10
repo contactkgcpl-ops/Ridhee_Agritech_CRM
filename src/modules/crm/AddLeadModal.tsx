@@ -36,14 +36,12 @@ interface LeadSelectedProduct {
   variantId?: string;
   packLabel?: string;
   packWeight?: number;
-  packagingCost?: number;
   productName: string;
   brand?: string | null;
   productCode: string;
   baseUnit: string;
   unit: string;
   variants: ProductVariant[];
-  rawMaterialCost: number;
   actualPrice: number; // Product or Pack standard sellingPrice
   unitPrice: number | string; // User-editable price for this lead
   quantity: number | string; // User-entered quantity
@@ -99,11 +97,11 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
   const [selectedProducts, setSelectedProducts] = useState<LeadSelectedProduct[]>([]);
   const [isAddProductModalOpen, setIsAddProductModalOpen] = useState(false);
 
-  // Fetch Available Products from Master Catalog
+  // Fetch Available Finished Goods Products from Master Catalog (FG Only)
   const { data: availableProducts = [] } = useQuery<Product[]>({
-    queryKey: ['availableProducts'],
+    queryKey: ['availableProductsFG'],
     queryFn: async () => {
-      const res = await api.get('/products', { params: { limit: 100, status: 'ACTIVE' } });
+      const res = await api.get('/products', { params: { limit: 200, status: 'ACTIVE', salesAllowed: 'true' } });
       return res.data.products || [];
     }
   });
@@ -129,8 +127,8 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
     if (!prod) return;
 
     const activeVariants = (prod.variants || []).filter((v) => v.isActive !== false);
-    const actualPrice = Number(prod.sellingPrice) || 0;
-    const rawMaterialCost = Number(prod.rawMaterialCost) || 0;
+    const defaultVariant = activeVariants[0];
+    const actualPrice = defaultVariant ? Number(defaultVariant.sellingPrice) : (Number(prod.sellingPrice) || 0);
     const initialQty = 1;
     const unitPrice = actualPrice;
     const total = initialQty * unitPrice;
@@ -140,17 +138,15 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
       {
         lineKey: `${prod.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         productId: prod.id,
-        variantId: undefined,
-        packLabel: undefined,
-        packWeight: undefined,
-        packagingCost: 0,
+        variantId: defaultVariant?.id,
+        packLabel: defaultVariant?.packLabel,
+        packWeight: defaultVariant ? Number(defaultVariant.packWeight) : undefined,
         productName: prod.productName,
         brand: prod.brand || null,
         productCode: prod.productCode,
         baseUnit: prod.baseUnit || 'KG',
-        unit: prod.baseUnit || 'KG',
+        unit: defaultVariant ? (defaultVariant.packUnit || 'PACK') : (prod.baseUnit || 'KG'),
         variants: activeVariants,
-        rawMaterialCost,
         actualPrice,
         unitPrice,
         quantity: initialQty,
@@ -169,36 +165,26 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
         const q = parseFloat(String(item.quantity)) || 1;
 
         if (variant) {
-          const packCost = Number(
-            variant.totalCost ??
-              Number(variant.packWeight || 0) * Number(prod?.rawMaterialCost || item.rawMaterialCost || 0) +
-                Number(variant.packagingCost || 0)
-          );
           const packPrice = Number(variant.sellingPrice || 0);
           return {
             ...item,
             variantId: variant.id,
             packLabel: variant.packLabel,
             packWeight: Number(variant.packWeight || 0),
-            packagingCost: Number(variant.packagingCost || 0),
             unit: variant.packUnit || 'PACK',
-            rawMaterialCost: packCost,
             actualPrice: packPrice,
             unitPrice: packPrice,
             total: Math.round(q * packPrice * 100) / 100
           };
         }
 
-        const baseCost = Number(prod?.rawMaterialCost || 0);
         const basePrice = Number(prod?.sellingPrice || 0);
         return {
           ...item,
           variantId: undefined,
           packLabel: undefined,
           packWeight: undefined,
-          packagingCost: 0,
           unit: item.baseUnit,
-          rawMaterialCost: baseCost,
           actualPrice: basePrice,
           unitPrice: basePrice,
           total: Math.round(q * basePrice * 100) / 100
@@ -675,9 +661,8 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
                     <table className="w-full text-left text-xs border-collapse">
                       <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[10px] border-b border-slate-200">
                         <tr>
-                          <th className="px-3 py-2 min-w-[210px]">Product &amp; Pack Size</th>
-                          <th className="px-3 py-2 w-28">Est. Cost</th>
-                          <th className="px-3 py-2 w-28">Actual Price</th>
+                          <th className="px-3 py-2 min-w-[210px]">Product &amp; Pack Size (FG)</th>
+                          <th className="px-3 py-2 w-28">Selling Price</th>
                           <th className="px-3 py-2 w-32">Quantity *</th>
                           <th className="px-3 py-2 w-36">Lead Price (₹ / unit) *</th>
                           <th className="px-3 py-2 w-32 text-right">Line Total (₹)</th>
@@ -718,19 +703,10 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
                                   </option>
                                   {variants.map((v) => (
                                     <option key={v.id} value={v.id}>
-                                      Pack: {v.packLabel} ({Number(v.packWeight).toFixed(3)} {p.baseUnit}) — ₹{Number(v.sellingPrice).toFixed(2)}/{v.packUnit || 'PACK'}
+                                      {v.sku ? `[${v.sku}] ` : ''}{v.packLabel} ({Number(v.packWeight).toFixed(3)} {p.baseUnit}) — ₹{Number(v.sellingPrice).toFixed(2)}/{v.packUnit || 'PACK'}
                                     </option>
                                   ))}
                                 </select>
-                              )}
-                            </td>
-                            <td className="px-3 py-2.5 font-mono text-slate-600 text-[11px]">
-                              {p.rawMaterialCost > 0 ? (
-                                <span className="text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded-none border border-slate-200 font-semibold">
-                                  ₹{p.rawMaterialCost.toFixed(2)}
-                                </span>
-                              ) : (
-                                <span className="text-slate-400">-</span>
                               )}
                             </td>
                             <td className="px-3 py-2.5 font-mono text-slate-700 font-medium">
@@ -793,7 +769,7 @@ export const AddLeadModal: React.FC<AddLeadModalProps> = ({
                       </tbody>
                       <tfoot className="bg-slate-50 border-t-2 border-slate-300">
                         <tr>
-                          <td colSpan={5} className="px-3 py-2.5 text-right font-bold text-slate-700 uppercase tracking-wider text-[11px]">
+                          <td colSpan={4} className="px-3 py-2.5 text-right font-bold text-slate-700 uppercase tracking-wider text-[11px]">
                             Auto Calculated Total Order Value:
                           </td>
                           <td className="px-3 py-2.5 text-right font-mono font-black text-sm text-blue-700">

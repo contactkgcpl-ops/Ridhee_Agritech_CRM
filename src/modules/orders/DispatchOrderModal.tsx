@@ -53,6 +53,9 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
         batchNumber: string;
         warehouseId: string;
         warehouseName: string;
+        packLabel?: string | null;
+        sku?: string | null;
+        expiryDate?: string | null;
         availableQuantity: number;
         quantity: number;
       }>;
@@ -355,7 +358,7 @@ export const DispatchOrderModal: React.FC<DispatchOrderModalProps> = ({
                         <option value="">Auto FIFO ({whBatches.length} batches)</option>
                         {whBatches.map((b) => (
                           <option key={b.id} value={b.id}>
-                            {b.batchNumber} (Qty: {b.quantity} {it.baseUnit})
+                            {b.batchNumber}{b.packLabel ? ` (${b.packLabel})` : ''} • Qty: {b.quantity} {it.baseUnit}{b.expiryDate ? ` • Exp: ${new Date(b.expiryDate).toLocaleDateString('en-IN')}` : ''}
                           </option>
                         ))}
                       </select>

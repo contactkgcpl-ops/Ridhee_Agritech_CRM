@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ArrowLeft,
   Package,
@@ -8,22 +8,16 @@ import {
   Save,
   CheckCircle2,
   AlertTriangle,
-  FileText,
-  Sparkles,
-  Info,
-  Calendar,
-  Check,
   Edit3,
   Loader2,
-  Scale,
   Tag,
-  X
+  X,
+  Power,
+  Check
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { Product, ProductRecipe, ProductRecipeItem, ProductVariant, RawMaterialItem } from './types';
-import { AddRawMaterialModal } from './AddRawMaterialModal';
+import { Product, ProductVariant } from './types';
 import { EditProductModal } from './EditProductModal';
-import { calculateRecipeTotal } from './recipeUtils';
 
 interface ProductDetailPageProps {
   productId: string;
@@ -31,32 +25,87 @@ interface ProductDetailPageProps {
 }
 
 interface DraftRow {
-  id?: string;
-  rawMaterialId: string;
-  rawMaterialName?: string;
+  materialProductId: string;
+  materialType: 'RM' | 'PM';
   unit: string;
-  quantity: string | number;
-  remarks?: string;
+  quantity: string;
+  remarks: string;
 }
-
-const UNITS = ['KG', 'GM', 'LITRE', 'ML', 'PCS', 'BOX', 'BAG'];
 
 export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId, onBack }) => {
   const [product, setProduct] = useState<Product | null>(null);
+  const [materials, setMaterials] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Raw Materials Master list
-  const [rawMaterials, setRawMaterials] = useState<RawMaterialItem[]>([]);
-  const [isAddRmModalOpen, setIsAddRmModalOpen] = useState(false);
-  const [activeRmRowIndex, setActiveRmRowIndex] = useState<number | null>(null);
-
-  // Edit / Delete Product Modals
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  // SKU / Pack Variant State (FG Only)
+  const [isVariantFormOpen, setIsVariantFormOpen] = useState(false);
+  const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
+  const [varPackLabel, setVarPackLabel] = useState('');
+  const [varSku, setVarSku] = useState('');
+  const [varWeightValue, setVarWeightValue] = useState('');
+  const [varWeightUnit, setVarWeightUnit] = useState('GM');
+  const [varPackUnit, setVarPackUnit] = useState('PACK');
+  const [varSellingPrice, setVarSellingPrice] = useState('');
+  const [varSaving, setVarSaving] = useState(false);
+  const [varError, setVarError] = useState<string | null>(null);
+
+  // Single Current Recipe State (FG Only - RM + PM items, NO costing, NO version history)
+  const [baseQuantity, setBaseQuantity] = useState('1');
+  const [baseUnit, setBaseUnit] = useState('KG');
+  const [recipeRemarks, setRecipeRemarks] = useState('');
+  const [rows, setRows] = useState<DraftRow[]>([]);
+
+  const fetchProduct = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const [prodRes, rmRes, pmRes] = await Promise.all([
+        api.get(`/products/${productId}`),
+        api.get('/products', { params: { productType: 'RM', status: 'ACTIVE', limit: 200 } }),
+        api.get('/products', { params: { productType: 'PM', status: 'ACTIVE', limit: 200 } })
+      ]);
+
+      const p: Product = prodRes.data.data;
+      setProduct(p);
+      setMaterials([...(rmRes.data.products || []), ...(pmRes.data.products || [])]);
+      setBaseUnit(p.baseUnit || 'KG');
+
+      const currentRecipe = p.activeRecipe || p.recipes?.[0];
+      if (currentRecipe) {
+        setBaseQuantity(String(currentRecipe.baseQuantity || 1));
+        setBaseUnit(currentRecipe.baseUnit || p.baseUnit || 'KG');
+        setRecipeRemarks(currentRecipe.remarks || '');
+        setRows(
+          (currentRecipe.items || []).map((i) => ({
+            materialProductId: i.materialProductId || i.rawMaterialId || '',
+            materialType: i.materialType === 'PM' ? 'PM' : 'RM',
+            unit: i.unit || 'KG',
+            quantity: String(i.quantity || ''),
+            remarks: i.remarks || ''
+          }))
+        );
+      } else {
+        setBaseQuantity('1');
+        setRecipeRemarks('');
+        setRows([{ materialProductId: '', materialType: 'RM', unit: 'KG', quantity: '', remarks: '' }]);
+      }
+    } catch (err: any) {
+      setError(err.response?.data?.message || err.message || 'Failed to load product details');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchProduct();
+  }, [productId]);
 
   const handleDeleteProduct = async () => {
     try {
@@ -71,55 +120,21 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
     }
   };
 
-  // Recipe Editing State (Single Final Recipe - No History/Versioning)
-  const [recipeEnabled, setRecipeEnabled] = useState(false);
-  const [baseQuantity, setBaseQuantity] = useState<number>(1.0);
-  const [baseUnit, setBaseUnit] = useState<string>('KG');
-  const [recipeStatus, setRecipeStatus] = useState<'ACTIVE' | 'DRAFT' | 'INACTIVE'>('ACTIVE');
-  const [recipeRemarks, setRecipeRemarks] = useState<string>('');
-  const [rows, setRows] = useState<DraftRow[]>([]);
-
-  // Pack Size / Variant Manager State
-  const [isVariantFormOpen, setIsVariantFormOpen] = useState(false);
-  const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
-  const [varPackLabel, setVarPackLabel] = useState('');
-  const [varWeightValue, setVarWeightValue] = useState('200');
-  const [varWeightUnit, setVarWeightUnit] = useState('GM');
-  const [varPackUnit, setVarPackUnit] = useState('PACK');
-  const [varPackagingCost, setVarPackagingCost] = useState('0');
-  const [varIsCustomPrice, setVarIsCustomPrice] = useState(false);
-  const [varSellingPrice, setVarSellingPrice] = useState('');
-  const [varSku, setVarSku] = useState('');
-  const [varSaving, setVarSaving] = useState(false);
-  const [varError, setVarError] = useState<string | null>(null);
-
-  const computeVarPackWeightInBase = (val: string, u: string, targetBaseUnit: string): number => {
-    const q = parseFloat(val) || 0;
-    const fromU = u.toUpperCase();
-    const toU = (targetBaseUnit || 'KG').toUpperCase();
-    if (toU === 'KG' && (fromU === 'GM' || fromU === 'GRAM' || fromU === 'G')) return q / 1000;
-    if (toU === 'GM' && fromU === 'KG') return q * 1000;
-    if (toU === 'LITRE' && fromU === 'ML') return q / 1000;
-    if (toU === 'ML' && fromU === 'LITRE') return q * 1000;
-    return q;
-  };
-
   const resetVariantForm = () => {
     setEditingVariantId(null);
     setVarPackLabel('');
-    setVarWeightValue('200');
+    setVarSku('');
+    setVarWeightValue('');
     setVarWeightUnit(product?.baseUnit === 'LITRE' ? 'ML' : 'GM');
     setVarPackUnit('PACK');
-    setVarPackagingCost('0');
-    setVarIsCustomPrice(false);
     setVarSellingPrice('');
-    setVarSku('');
     setVarError(null);
   };
 
   const startEditVariant = (v: ProductVariant) => {
     setEditingVariantId(v.id);
     setVarPackLabel(v.packLabel);
+    setVarSku(v.sku || '');
     const bUnit = (product?.baseUnit || 'KG').toUpperCase();
     const pw = Number(v.packWeight || 0);
     if (bUnit === 'KG' && pw > 0 && pw < 1) {
@@ -133,23 +148,24 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
       setVarWeightUnit(bUnit);
     }
     setVarPackUnit(v.packUnit || 'PACK');
-    setVarPackagingCost(String(Number(v.packagingCost || 0)));
-    setVarIsCustomPrice(Boolean(v.isCustomPrice));
     setVarSellingPrice(String(Number(v.sellingPrice || 0)));
-    setVarSku(v.sku || '');
     setVarError(null);
     setIsVariantFormOpen(true);
   };
 
   const handleSaveVariant = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!varPackLabel.trim()) {
-      setVarError('Pack Label is required (e.g. 200 GM Pouch)');
+    if (!varPackLabel.trim() || !varSku.trim()) {
+      setVarError('Pack Size label and unique SKU Code are required');
       return;
     }
     const wNum = parseFloat(varWeightValue);
     if (!wNum || wNum <= 0) {
-      setVarError('Pack Weight must be greater than 0');
+      setVarError('Net weight must be greater than 0');
+      return;
+    }
+    if (varSellingPrice === '' || Number(varSellingPrice) < 0) {
+      setVarError('Please enter a Selling Price for this SKU');
       return;
     }
     try {
@@ -157,182 +173,62 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
       setVarError(null);
       const payload = {
         packLabel: varPackLabel.trim(),
+        sku: varSku.trim().toUpperCase(),
         weightValue: wNum,
         weightUnit: varWeightUnit,
         packUnit: varPackUnit.trim().toUpperCase() || 'PACK',
-        packagingCost: parseFloat(varPackagingCost) || 0,
-        isCustomPrice: varIsCustomPrice,
-        sellingPrice: varIsCustomPrice ? (parseFloat(varSellingPrice) || 0) : undefined,
-        sku: varSku.trim() || undefined
+        sellingPrice: Number(varSellingPrice)
       };
       if (editingVariantId) {
         await api.put(`/products/${productId}/variants/${editingVariantId}`, payload);
-        setSuccessMsg('Pack size updated successfully');
+        setSuccessMsg('Pack Size / SKU updated');
       } else {
         await api.post(`/products/${productId}/variants`, payload);
-        setSuccessMsg('Pack size added successfully');
+        setSuccessMsg('Pack Size / SKU added');
       }
       resetVariantForm();
       setIsVariantFormOpen(false);
       await fetchProduct();
     } catch (err: any) {
-      setVarError(err.response?.data?.message || err.message || 'Failed to save pack size');
+      setVarError(err.response?.data?.message || err.message || 'Failed to save SKU');
     } finally {
       setVarSaving(false);
     }
   };
 
-  const handleDeleteVariant = async (variantId: string) => {
+  const handleToggleVariantStatus = async (variantId: string) => {
     try {
-      await api.delete(`/products/${productId}/variants/${variantId}`);
-      setSuccessMsg('Pack size removed');
+      await api.patch(`/products/${productId}/variants/${variantId}/status`);
       await fetchProduct();
     } catch (err: any) {
-      setError(err.response?.data?.message || err.message || 'Failed to delete pack size');
+      setError(err.response?.data?.message || 'Failed to toggle SKU status');
     }
   };
 
-  // Load product and raw materials
-  const fetchProduct = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const [prodRes, rmRes] = await Promise.all([
-        api.get(`/products/${productId}`),
-        api.get('/products/raw-materials')
-      ]);
-
-      const p: Product = prodRes.data.data;
-      setProduct(p);
-      setRawMaterials(rmRes.data.data || []);
-      setBaseUnit(p.baseUnit || 'KG');
-
-      // Setup recipe state (single final recipe - whichever is saved last is final)
-      const currentRecipe =
-        p.recipes?.find((r) => r.status === 'ACTIVE') || (p.recipes && p.recipes[0]);
-
-      if (currentRecipe) {
-        setRecipeEnabled(true);
-        setBaseQuantity(Number(currentRecipe.baseQuantity) || 1.0);
-        setBaseUnit(currentRecipe.baseUnit || p.baseUnit || 'KG');
-        setRecipeStatus(currentRecipe.status);
-        setRecipeRemarks(currentRecipe.remarks || '');
-        setRows(
-          currentRecipe.items.map((i) => ({
-            id: i.id,
-            rawMaterialId: i.rawMaterialId,
-            rawMaterialName: i.rawMaterial?.name,
-            unit: i.unit || 'KG',
-            quantity: i.quantity,
-            remarks: i.remarks || ''
-          }))
-        );
-      } else {
-        setRecipeEnabled(false);
-        // Initial empty row if user turns Recipe ON
-        setRows([
-          { rawMaterialId: '', unit: p.baseUnit === 'KG' ? 'KG' : 'PCS', quantity: '' }
-        ]);
-      }
-    } catch (err: any) {
-      setError(err.response?.data?.message || err.message || 'Failed to load product');
-    } finally {
-      setLoading(false);
+  const handleSaveRecipe = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const valid = rows.filter((r) => r.materialProductId && Number(r.quantity) > 0);
+    if (valid.length === 0) {
+      setError('Add at least one Raw Material (RM) or Packaging Material (PM) with quantity > 0');
+      return;
     }
-  };
-
-  useEffect(() => {
-    fetchProduct();
-  }, [productId]);
-
-  // Add row
-  const handleAddRow = () => {
-    if (error) setError(null);
-    if (successMsg) setSuccessMsg(null);
-    setRows([
-      ...rows,
-      { rawMaterialId: '', unit: baseUnit === 'KG' ? 'KG' : 'PCS', quantity: '', remarks: '' }
-    ]);
-  };
-
-  // Remove row
-  const handleRemoveRow = (idx: number) => {
-    if (error) setError(null);
-    if (successMsg) setSuccessMsg(null);
-    setRows(rows.filter((_, i) => i !== idx));
-  };
-
-  // Update row
-  const handleRowChange = (idx: number, field: keyof DraftRow, value: any) => {
-    if (error) setError(null);
-    if (successMsg) setSuccessMsg(null);
-    const updated = [...rows];
-    updated[idx] = { ...updated[idx], [field]: value };
-
-    // If raw material changed, sync default unit
-    if (field === 'rawMaterialId') {
-      const rm = rawMaterials.find((r) => r.id === value);
-      if (rm) {
-        updated[idx].unit = rm.unit || 'KG';
-        updated[idx].rawMaterialName = rm.name;
-      }
-    }
-
-    setRows(updated);
-  };
-
-  // Unit conversion & sum calculation
-  const totalCalculatedQuantity = useMemo(
-    () => calculateRecipeTotal(rows, baseUnit),
-    [rows, baseUnit]
-  );
-
-  // Variance check against baseQuantity
-  const variance = Math.round((totalCalculatedQuantity - baseQuantity) * 10000) / 10000;
-  const isBalanced = Math.abs(variance) < 0.0001;
-  const isOverLimit = totalCalculatedQuantity > baseQuantity + 0.0001;
-
-  // Handle Save Recipe
-  const handleSaveRecipe = async (targetStatus?: 'ACTIVE' | 'DRAFT') => {
     try {
       setSaving(true);
       setError(null);
-      setSuccessMsg(null);
-
-      // Validation
-      const validRows = rows.filter((r) => r.rawMaterialId && parseFloat(String(r.quantity)) > 0);
-      if (validRows.length === 0) {
-        throw new Error('Please select at least one raw material with a valid quantity');
-      }
-
-      if (isOverLimit) {
-        throw new Error(
-          `Warning: Total ingredient quantity (${totalCalculatedQuantity.toFixed(3)} ${baseUnit}) exceeds the Finished Product Base (${baseQuantity.toFixed(3)} ${baseUnit}). Reduce ingredient quantities or increase the Finished Product Base.`
-        );
-      }
-
-      // Check duplicate raw materials in recipe
-      const rmIds = validRows.map((r) => r.rawMaterialId);
-      const uniqueRmIds = new Set(rmIds);
-      if (uniqueRmIds.size !== rmIds.length) {
-        throw new Error('Duplicate raw material detected. Please combine multiple entries of the same ingredient.');
-      }
-
-      const payload = {
-        baseQuantity,
+      await api.post(`/products/${productId}/recipe`, {
+        baseQuantity: Number(baseQuantity) || 1,
         baseUnit,
-        status: targetStatus || recipeStatus || 'ACTIVE',
+        status: 'ACTIVE',
         remarks: recipeRemarks.trim() || undefined,
-        items: validRows.map((r) => ({
-          rawMaterialId: r.rawMaterialId,
-          quantity: parseFloat(String(r.quantity)),
-          unit: r.unit.toUpperCase(),
-          remarks: r.remarks?.trim() || undefined
+        items: valid.map((r) => ({
+          materialProductId: r.materialProductId,
+          materialType: r.materialType,
+          quantity: Number(r.quantity),
+          unit: r.unit,
+          remarks: r.remarks.trim() || undefined
         }))
-      };
-
-      const res = await api.post(`/products/${productId}/recipe`, payload);
-      setSuccessMsg(res.data.message || 'Recipe saved successfully!');
+      });
+      setSuccessMsg('Current Recipe / BOM saved successfully');
       await fetchProduct();
     } catch (err: any) {
       setError(err.response?.data?.message || err.message || 'Failed to save recipe');
@@ -341,919 +237,436 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
     }
   };
 
-  // Newly created Raw Material callback
-  const handleRawMaterialCreated = (newRm: RawMaterialItem) => {
-    setRawMaterials((prev) => [newRm, ...prev]);
-    if (activeRmRowIndex !== null && activeRmRowIndex < rows.length) {
-      handleRowChange(activeRmRowIndex, 'rawMaterialId', newRm.id);
-    }
-    setActiveRmRowIndex(null);
-  };
-
   if (loading) {
     return (
-      <div className="min-h-[500px] flex items-center justify-center">
-        <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+      <div className="p-16 text-center text-slate-400">
+        <Loader2 className="w-7 h-7 animate-spin mx-auto mb-2 text-blue-600" />
+        Loading product details...
       </div>
     );
   }
 
   if (!product) {
     return (
-      <div className="p-8 text-center bg-white rounded-xl border border-slate-200">
-        <p className="text-sm text-slate-600">Product not found</p>
-        <button
-          onClick={onBack}
-          className="mt-4 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg"
-        >
-          Back to Products
+      <div className="p-10 text-center bg-white border border-slate-300">
+        <p className="text-sm font-semibold text-red-600">{error || 'Product not found'}</p>
+        <button onClick={onBack} className="mt-3 px-4 py-1.5 text-xs bg-blue-600 text-white">
+          Back to Product Master
         </button>
       </div>
     );
   }
 
+  const pType = product.productType || 'FG';
+
   return (
-    <div className="space-y-6">
-      {/* Top Bar Navigation */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="space-y-5">
+      {/* Top Bar */}
+      <div className="flex items-center justify-between">
         <button
+          type="button"
           onClick={onBack}
-          className="inline-flex items-center space-x-2 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors"
+          className="inline-flex items-center space-x-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to Product Listing</span>
+          <span>Back to Product Master</span>
         </button>
 
         <div className="flex items-center space-x-2">
           <button
+            type="button"
             onClick={() => setIsEditModalOpen(true)}
-            className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-none shadow-xs transition-colors"
+            className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-50"
           >
             <Edit3 className="w-3.5 h-3.5 text-blue-600" />
             <span>Edit Product</span>
           </button>
-
           <button
+            type="button"
             onClick={() => setIsDeleteModalOpen(true)}
-            className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-red-600 bg-white hover:bg-red-50 border border-red-300 rounded-none shadow-xs transition-colors"
+            className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-red-600 bg-white border border-red-300 hover:bg-red-50"
           >
-            <Trash2 className="w-3.5 h-3.5 text-red-600" />
+            <Trash2 className="w-3.5 h-3.5" />
             <span>Delete</span>
           </button>
         </div>
       </div>
 
-      {/* Product Summary Header Card */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex items-start space-x-4">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-blue-700 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-blue-500/20">
-              <Package className="w-7 h-7" />
+      {/* Product Summary Card (Conditional RM / PM / FG Details, NO Costing / QC) */}
+      <div className="bg-white border border-slate-300 p-5 shadow-xs space-y-4">
+        <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+          <div className="flex items-start space-x-3.5">
+            <div className="w-12 h-12 bg-blue-600 text-white flex items-center justify-center flex-shrink-0">
+              <Package className="w-6 h-6" />
             </div>
             <div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-                  {product.productName}
-                </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg font-bold text-slate-900">{product.productName}</h1>
+                <span className="px-2 py-0.5 text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200">
+                  {pType}
+                </span>
                 {product.brand && (
-                  <span className="text-xs px-2.5 py-0.5 rounded-md bg-amber-50 text-amber-800 font-bold border border-amber-200">
+                  <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
                     {product.brand}
                   </span>
                 )}
-                <span className="font-mono text-xs px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold border border-slate-200">
+                <span className="font-mono text-xs px-2 py-0.5 bg-slate-100 text-slate-700 border border-slate-200">
                   {product.productCode}
+                </span>
+                <span className={`px-2 py-0.5 text-[10px] font-bold border ${product.status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-slate-100 text-slate-600 border-slate-300'}`}>
+                  {product.status}
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-1">
-                Category: <span className="font-semibold text-slate-700">{product.category}</span> • Base
-                Unit: <span className="font-semibold text-slate-700">{product.baseUnit}</span> • Created:{' '}
-                {new Date(product.createdAt).toLocaleDateString('en-IN', {
-                  day: 'numeric',
-                  month: 'short',
-                  year: 'numeric'
-                })}
+                Category: <strong className="text-slate-700">{product.category}</strong> • Base Unit: <strong className="text-slate-700">{product.baseUnit}</strong>
+                {product.hsnCode ? ` • HSN: ${product.hsnCode}` : ''} • GST: {Number(product.gstRate ?? 18)}%
+                {product.barcode ? ` • Barcode: ${product.barcode}` : ''}
               </p>
-              {product.description && (
-                <p className="text-xs text-slate-600 mt-2 bg-slate-50 p-2.5 rounded-lg border border-slate-100">
-                  {product.description}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-6 border-t md:border-t-0 md:border-l border-slate-200 pt-4 md:pt-0 md:pl-6 text-xs text-slate-500">
-            <div>
-              <span className="block text-[11px] uppercase tracking-wider text-slate-400">
-                Selling Price
-              </span>
-              <span className="text-base font-bold font-mono text-slate-900">
-                ₹{Number(product.sellingPrice || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-              </span>
-              <span className="text-[10px] text-slate-400 block">per {product.baseUnit}</span>
-            </div>
-            <div>
-              <span className="block text-[11px] uppercase tracking-wider text-slate-400">
-                Formulation RM Cost
-              </span>
-              <span className="text-base font-bold font-mono text-emerald-700">
-                ₹{Number(product.rawMaterialCost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-              </span>
-              <span className="text-[10px] text-slate-400 block">per {product.baseUnit}</span>
-            </div>
-            <div>
-              <span className="block text-[11px] uppercase tracking-wider text-slate-400">
-                Gross Margin
-              </span>
-              <span className="text-base font-bold font-mono text-blue-700">
-                ₹{Number(product.margin || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                <span className="text-xs font-normal ml-1 text-slate-500">
-                  ({Number(product.sellingPrice) > 0 ? (((Number(product.sellingPrice) - Number(product.rawMaterialCost || 0)) / Number(product.sellingPrice)) * 100).toFixed(1) : '0'}%)
-                </span>
-              </span>
-              <span className="text-[10px] text-slate-400 block">profit per {product.baseUnit}</span>
-            </div>
-            <div>
-              <span className="block text-[11px] uppercase tracking-wider text-slate-400">
-                CRM Leads
-              </span>
-              <span className="text-base font-bold text-slate-900">
-                {product._count?.leadProducts || 0}
-              </span>
+              {product.description && <p className="text-xs text-slate-600 mt-1.5">{product.description}</p>}
             </div>
           </div>
         </div>
+
+        {/* Conditional Type Details */}
+        {pType === 'RM' && (
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-3 border-t border-slate-200 text-xs">
+            <div><span className="text-slate-400 block text-[10px] uppercase">Purchase Unit</span><strong className="font-mono">{product.purchaseUnit || product.baseUnit}</strong></div>
+            <div><span className="text-slate-400 block text-[10px] uppercase">Base Unit</span><strong className="font-mono">{product.baseUnit}</strong></div>
+            <div><span className="text-slate-400 block text-[10px] uppercase">Unit Conversion</span><strong className="font-mono">1 {product.purchaseUnit || product.baseUnit} = {Number(product.unitConversion || 1)} {product.baseUnit}</strong></div>
+            <div><span className="text-slate-400 block text-[10px] uppercase">Production Use</span><strong>{product.productionUse ? 'Yes' : 'No'}</strong></div>
+            <div><span className="text-slate-400 block text-[10px] uppercase">Batch / Expiry Tracking</span><strong>{product.trackBatch ? 'Batch' : 'No Batch'} / {product.trackExpiry ? 'Expiry On' : 'Expiry Off'}</strong></div>
+          </div>
+        )}
+
+        {pType === 'PM' && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-200 text-xs">
+            <div><span className="text-slate-400 block text-[10px] uppercase">Packaging Type</span><strong>{product.packagingType || '-'}</strong></div>
+            <div><span className="text-slate-400 block text-[10px] uppercase">Unit</span><strong className="font-mono">{product.baseUnit}</strong></div>
+            <div><span className="text-slate-400 block text-[10px] uppercase">Size / Dimensions</span><strong>{product.dimensions || '-'}</strong></div>
+            <div><span className="text-slate-400 block text-[10px] uppercase">Production Use / Batch</span><strong>{product.productionUse ? 'Yes' : 'No'} / {product.trackBatch ? 'Tracked' : 'Not Tracked'}</strong></div>
+          </div>
+        )}
+
+        {pType === 'FG' && (
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-3 border-t border-slate-200 text-xs">
+            <div><span className="text-slate-400 block text-[10px] uppercase">Sales Allowed</span><strong>{product.salesAllowed ? 'Yes' : 'No'}</strong></div>
+            <div><span className="text-slate-400 block text-[10px] uppercase">Production Allowed</span><strong>{product.productionAllowed ? 'Yes' : 'No'}</strong></div>
+            <div><span className="text-slate-400 block text-[10px] uppercase">Shelf Life</span><strong>{product.shelfLifeDays ? `${product.shelfLifeDays} Days` : 'Not set'}</strong></div>
+            <div><span className="text-slate-400 block text-[10px] uppercase">Batch / Expiry</span><strong>{product.trackBatch ? 'Batch On' : 'Batch Off'} / {product.trackExpiry ? 'Expiry On' : 'Expiry Off'}</strong></div>
+            <div><span className="text-slate-400 block text-[10px] uppercase">Active SKUs</span><strong>{(product.variants || []).filter((v) => v.isActive).length} SKU(s)</strong></div>
+          </div>
+        )}
       </div>
 
-      {/* Alert Messages */}
       {error && (
-        <div className="p-4 bg-red-50 border border-red-200 rounded-xl flex items-center space-x-3 text-xs text-red-700">
-          <AlertTriangle className="w-5 h-5 flex-shrink-0 text-red-500" />
+        <div className="p-3 bg-red-50 border border-red-200 text-xs text-red-700 flex items-center space-x-2">
+          <AlertTriangle className="w-4 h-4" />
           <span>{error}</span>
         </div>
       )}
-
       {successMsg && (
-        <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center space-x-3 text-xs text-emerald-800">
-          <CheckCircle2 className="w-5 h-5 flex-shrink-0 text-emerald-600" />
+        <div className="p-3 bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center space-x-2">
+          <CheckCircle2 className="w-4 h-4" />
           <span>{successMsg}</span>
         </div>
       )}
 
-      {/* ============================================================== */}
-      {/* PACK SIZES & PACKAGING CHARGES (RETAIL / PACKET SKUS)          */}
-      {/* ============================================================== */}
-      {(() => {
-        const bUnit = (product.baseUnit || 'KG').toUpperCase();
-        const basePrice = Number(product.sellingPrice || 0);
-        const rmCostPerBase = Number(product.rawMaterialCost || 0);
-        const previewWeight = computeVarPackWeightInBase(varWeightValue, varWeightUnit, bUnit);
-        const previewPackCost = parseFloat(varPackagingCost) || 0;
-        const previewAutoPrice = Math.round((previewWeight * basePrice + previewPackCost) * 100) / 100;
-        const previewFinalPrice = varIsCustomPrice ? (parseFloat(varSellingPrice) || 0) : previewAutoPrice;
-        const previewRmCost = Math.round(previewWeight * rmCostPerBase * 100) / 100;
-        const previewTotalCost = Math.round((previewRmCost + previewPackCost) * 100) / 100;
-        const previewNetProfit = Math.round((previewFinalPrice - previewTotalCost) * 100) / 100;
-
-        return (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-slate-50/60">
-              <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100">
-                  <Tag className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">
-                    Pack Sizes &amp; Packaging Charges
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Base 1 {bUnit} Price: <span className="font-mono font-bold text-slate-800">₹{basePrice.toFixed(2)}</span> • Auto Pack Price = (Pack Weight × Base Price) + Packaging Charge
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetVariantForm();
-                    setIsVariantFormOpen(true);
-                  }}
-                  className="inline-flex items-center space-x-1 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Pack Size</span>
-                </button>
-              </div>
-            </div>
-
-            {isVariantFormOpen && (
-              <form onSubmit={handleSaveVariant} className="p-5 bg-indigo-50/40 border-b border-indigo-100 space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-indigo-950 uppercase tracking-wider">
-                    {editingVariantId ? 'Edit Pack Size & Packaging' : 'Add New Pack Size'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsVariantFormOpen(false);
-                      resetVariantForm();
-                    }}
-                    className="p-1 text-slate-400 hover:text-slate-700"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {varError && (
-                  <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md">
-                    {varError}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-                  <div className="lg:col-span-2">
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Pack Label <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={varPackLabel}
-                      onChange={(e) => setVarPackLabel(e.target.value)}
-                      placeholder="e.g. 200 GM Pouch, 2.5 KG Jar"
-                      className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Net Weight <span className="text-red-500">*</span>
-                    </label>
-                    <div className="flex">
-                      <input
-                        type="number"
-                        step="any"
-                        min="0.001"
-                        required
-                        value={varWeightValue}
-                        onChange={(e) => setVarWeightValue(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-l-md font-mono font-bold focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                      />
-                      <select
-                        value={varWeightUnit}
-                        onChange={(e) => setVarWeightUnit(e.target.value)}
-                        className="px-2 py-1.5 text-xs bg-slate-100 border border-l-0 border-slate-300 rounded-r-md font-semibold text-slate-700"
-                      >
-                        <option value="GM">GM</option>
-                        <option value="KG">KG</option>
-                        <option value="ML">ML</option>
-                        <option value="LITRE">LTR</option>
-                        <option value="PCS">PCS</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Billing Unit
-                    </label>
-                    <select
-                      value={varPackUnit}
-                      onChange={(e) => setVarPackUnit(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md font-semibold"
-                    >
-                      <option value="PACK">PACK</option>
-                      <option value="POUCH">POUCH</option>
-                      <option value="JAR">JAR</option>
-                      <option value="BOX">BOX</option>
-                      <option value="BAG">BAG</option>
-                      <option value="PCS">PCS</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Packaging Charge (₹)
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={varPackagingCost}
-                      onChange={(e) => setVarPackagingCost(e.target.value)}
-                      placeholder="0.00"
-                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md font-mono font-bold focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[11px] font-semibold text-slate-700">
-                        Final Price (₹)
-                      </label>
-                      <label className="inline-flex items-center space-x-1 text-[10px] font-semibold text-indigo-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={varIsCustomPrice}
-                          onChange={(e) => {
-                            setVarIsCustomPrice(e.target.checked);
-                            if (e.target.checked && !varSellingPrice) {
-                              setVarSellingPrice(String(previewAutoPrice));
-                            }
-                          }}
-                          className="rounded border-slate-300 text-indigo-600"
-                        />
-                        <span>Custom</span>
-                      </label>
-                    </div>
-                    {varIsCustomPrice ? (
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={varSellingPrice}
-                        onChange={(e) => setVarSellingPrice(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-indigo-400 rounded-md font-mono font-bold text-indigo-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                      />
-                    ) : (
-                      <div className="px-2.5 py-1.5 text-xs bg-emerald-50 border border-emerald-200 rounded-md font-mono font-bold text-emerald-800">
-                        ₹{previewAutoPrice.toFixed(2)} <span className="text-[10px] font-normal">(Auto)</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-indigo-100/80">
-                  <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-600">
-                    <span>
-                      Weight in Base: <strong className="font-mono text-slate-900">{previewWeight.toFixed(3)} {bUnit}</strong>
-                    </span>
-                    <span>
-                      Material Cost: <strong className="font-mono text-slate-900">₹{previewRmCost.toFixed(2)}</strong>
-                    </span>
-                    <span>
-                      + Packaging: <strong className="font-mono text-slate-900">₹{previewPackCost.toFixed(2)}</strong>
-                    </span>
-                    <span>
-                      = Total Cost: <strong className="font-mono text-slate-900">₹{previewTotalCost.toFixed(2)}</strong>
-                    </span>
-                    <span>
-                      Net Profit:{' '}
-                      <strong className={`font-mono ${previewNetProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
-                        ₹{previewNetProfit.toFixed(2)} / {varPackUnit}
-                      </strong>
-                    </span>
-                  </div>
-
-                  <div className="flex items-center space-x-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsVariantFormOpen(false);
-                        resetVariantForm();
-                      }}
-                      className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={varSaving}
-                      className="inline-flex items-center space-x-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-md disabled:opacity-50"
-                    >
-                      {varSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                      <span>{editingVariantId ? 'Update Pack' : 'Save Pack'}</span>
-                    </button>
-                  </div>
-                </div>
-              </form>
-            )}
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500 bg-slate-50/70">
-                    <th className="py-2.5 px-5">Pack Size &amp; SKU</th>
-                    <th className="py-2.5 px-4 text-right">Net Weight ({bUnit})</th>
-                    <th className="py-2.5 px-4 text-right">Material Cost</th>
-                    <th className="py-2.5 px-4 text-right">Packaging Charge</th>
-                    <th className="py-2.5 px-4 text-right">Total Cost</th>
-                    <th className="py-2.5 px-4 text-right">Selling Price / Pack</th>
-                    <th className="py-2.5 px-4 text-right">Net Profit</th>
-                    <th className="py-2.5 px-5 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {(!product.variants || product.variants.length === 0) ? (
-                    <tr>
-                      <td colSpan={8} className="py-8 text-center text-slate-400">
-                        No pack sizes configured yet. Customers can still order in loose <strong>{bUnit}</strong>, or click <strong>+ Add Pack Size</strong> above to add retail packets with packaging charges.
-                      </td>
-                    </tr>
-                  ) : (
-                    product.variants.map((v) => (
-                      <tr key={v.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-5">
-                          <div className="font-bold text-slate-900">{v.packLabel}</div>
-                          <div className="text-[10px] font-mono text-slate-500">
-                            {v.sku || 'No SKU'} • Unit: {v.packUnit}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono font-semibold text-slate-700">
-                          {Number(v.packWeight).toFixed(3)} {bUnit}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono text-slate-600">
-                          ₹{Number(v.rawMaterialCost || 0).toFixed(2)}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono text-amber-700 font-semibold">
-                          ₹{Number(v.packagingCost || 0).toFixed(2)}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono font-semibold text-slate-800">
-                          ₹{Number(v.totalCost || 0).toFixed(2)}
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <span className="font-mono font-bold text-slate-900">
-                            ₹{Number(v.sellingPrice || 0).toFixed(2)}
-                          </span>
-                          <span
-                            className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded font-semibold ${
-                              v.isCustomPrice
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-emerald-100 text-emerald-800'
-                            }`}
-                          >
-                            {v.isCustomPrice ? 'Custom' : 'Auto'}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono font-bold">
-                          <span className={Number(v.netProfit || 0) >= 0 ? 'text-emerald-700' : 'text-red-600'}>
-                            ₹{Number(v.netProfit || 0).toFixed(2)}
-                          </span>
-                          <span className="block text-[10px] font-normal text-slate-400">
-                            {Number(v.marginPct || 0).toFixed(1)}%
-                          </span>
-                        </td>
-                        <td className="py-3 px-5 text-right">
-                          <div className="flex items-center justify-end space-x-1.5">
-                            <button
-                              type="button"
-                              onClick={() => startEditVariant(v)}
-                              className="p-1.5 text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 rounded-md border border-slate-200 transition-colors"
-                              title="Edit Pack Size"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteVariant(v.id)}
-                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md border border-slate-200 transition-colors"
-                              title="Delete Pack Size"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* ============================================================== */}
-      {/* PRODUCT RECIPE MANAGEMENT SECTION */}
-      {/* ============================================================== */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        {/* Section Header */}
-        <div className="p-6 border-b border-slate-100 bg-slate-50/70 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-600/10 border border-indigo-200 flex items-center justify-center text-indigo-700">
-              <Layers className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900">Product Recipe (Bill of Materials)</h2>
-              <p className="text-xs text-slate-500">
-                {recipeEnabled ? (
-                  <>
-                    Default defined on a <span className="font-semibold text-slate-800">{baseQuantity} {baseUnit} Finished Product</span> basis
-                  </>
-                ) : (
-                  'Recipe formulation is turned OFF for this product. Turn ON to define ingredients.'
-                )}
-              </p>
-            </div>
-          </div>
-
-          {/* Recipe Controls (ON/OFF Toggle + Status) */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center space-x-3 bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs">
-              <span className="text-xs font-semibold text-slate-700">
-                Recipe: <span className={recipeEnabled ? 'text-blue-600' : 'text-slate-400'}>{recipeEnabled ? 'ON' : 'OFF'}</span>
-              </span>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={recipeEnabled}
-                  onChange={(e) => {
-                    if (error) setError(null);
-                    setRecipeEnabled(e.target.checked);
-                  }}
-                  className="sr-only peer"
-                />
-                <div className="w-10 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
-              </label>
-            </div>
-
-            {recipeEnabled && (
-              <div className="flex items-center space-x-2 bg-white px-3 py-1.5 rounded-none border border-slate-300 shadow-2xs">
-                <span className="text-xs text-slate-600 font-medium">Status:</span>
-                <select
-                  value={recipeStatus}
-                  onChange={(e) => setRecipeStatus(e.target.value as any)}
-                  className="text-xs font-semibold text-slate-800 bg-transparent border-0 focus:ring-0 cursor-pointer"
-                >
-                  <option value="ACTIVE">ACTIVE</option>
-                  <option value="DRAFT">DRAFT</option>
-                  <option value="INACTIVE">INACTIVE</option>
-                </select>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {recipeEnabled && (
-          <>
-        {/* Recipe Configuration Bar (Base Finished Good Quantity) */}
-        <div className="px-6 py-4 bg-blue-50/50 border-b border-blue-100 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center space-x-4">
+      {/* FG: PACK SIZES, UNIQUE SKUS & MANUAL SELLING PRICES */}
+      {pType === 'FG' && (
+        <div className="bg-white border border-slate-300 shadow-xs overflow-hidden">
+          <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
             <div className="flex items-center space-x-2">
-              <Scale className="w-4 h-4 text-blue-700" />
-              <span className="text-xs font-semibold text-blue-900">Finished Product Base:</span>
+              <Tag className="w-4 h-4 text-indigo-600" />
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Pack Sizes &amp; SKU Selling Prices</h2>
+                <p className="text-[11px] text-slate-500">Each pack size has a unique SKU code and independent manual selling price.</p>
+              </div>
             </div>
-            <div className="flex items-center space-x-2">
-              <input
-                type="number"
-                step="any"
-                min="0.001"
-                value={baseQuantity}
-                onChange={(e) => {
-                  if (error) setError(null);
-                  if (successMsg) setSuccessMsg(null);
-                  setBaseQuantity(parseFloat(e.target.value) || 1.0);
-                }}
-                className="w-24 px-2.5 py-1 text-xs font-bold text-center bg-white border border-blue-200 rounded-md shadow-2xs focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-              />
-              <span className="text-xs font-bold text-blue-900">{baseUnit}</span>
-            </div>
-          </div>
-
-          <div className="text-xs text-slate-500 flex items-center space-x-1">
-            <Info className="w-3.5 h-3.5 text-blue-500" />
-            <span>All ingredient quantities are calculated to produce this base quantity.</span>
-          </div>
-        </div>
-
-        {/* Ingredients Table */}
-        <div className="overflow-x-auto p-6">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500 bg-slate-50/50">
-                <th className="py-3 px-3 w-12 text-center">#</th>
-                <th className="py-3 px-3 min-w-[240px]">Raw Material / Item Name</th>
-                <th className="py-3 px-3 w-36">Unit</th>
-                <th className="py-3 px-3 w-40 text-right">Quantity Required</th>
-                <th className="py-3 px-3 min-w-[180px]">Remarks</th>
-                <th className="py-3 px-3 w-16 text-center">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
-              {rows.map((row, idx) => (
-                <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
-                  <td className="py-3 px-3 text-center text-slate-400 font-medium">{idx + 1}</td>
-
-                  {/* Raw Material Selector */}
-                  <td className="py-3 px-3">
-                    <div className="flex items-center space-x-2">
-                      <select
-                        value={row.rawMaterialId}
-                        onChange={(e) => {
-                          if (e.target.value === '__NEW__') {
-                            setActiveRmRowIndex(idx);
-                            setIsAddRmModalOpen(true);
-                          } else {
-                            handleRowChange(idx, 'rawMaterialId', e.target.value);
-                          }
-                        }}
-                        className="w-full px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all"
-                      >
-                        <option value="">-- Select Raw Material --</option>
-                        {rawMaterials.map((rm) => (
-                          <option key={rm.id} value={rm.id}>
-                            {rm.name} ({rm.itemCode}) [{rm.unit}]
-                          </option>
-                        ))}
-                        <option value="__NEW__" className="text-emerald-700 font-semibold bg-emerald-50">
-                          + Add New Raw Material...
-                        </option>
-                      </select>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveRmRowIndex(idx);
-                          setIsAddRmModalOpen(true);
-                        }}
-                        title="Add New Raw Material"
-                        className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg border border-emerald-200 transition-colors flex-shrink-0"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </td>
-
-                  {/* Unit Selector */}
-                  <td className="py-3 px-3">
-                    <select
-                      value={row.unit}
-                      onChange={(e) => handleRowChange(idx, 'unit', e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                    >
-                      {UNITS.map((u) => (
-                        <option key={u} value={u}>
-                          {u}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-
-                  {/* Quantity Input */}
-                  <td className="py-3 px-3 text-right">
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      placeholder="0.000"
-                      value={row.quantity}
-                      onChange={(e) => handleRowChange(idx, 'quantity', e.target.value)}
-                      className="w-full px-3 py-1.5 text-xs font-mono font-semibold text-right bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                    />
-                  </td>
-
-                  {/* Remarks */}
-                  <td className="py-3 px-3">
-                    <input
-                      type="text"
-                      placeholder="Optional notes, moisture factor..."
-                      value={row.remarks || ''}
-                      onChange={(e) => handleRowChange(idx, 'remarks', e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                    />
-                  </td>
-
-                  {/* Remove Row */}
-                  <td className="py-3 px-3 text-center">
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveRow(idx)}
-                      disabled={rows.length === 1}
-                      className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-30 disabled:hover:bg-transparent"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          {/* Add Row Button */}
-          <div className="mt-4 flex items-center justify-between">
-            <button
-              type="button"
-              onClick={handleAddRow}
-              className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Ingredient Row</span>
-            </button>
-
             <button
               type="button"
               onClick={() => {
-                setActiveRmRowIndex(rows.length);
-                setIsAddRmModalOpen(true);
+                resetVariantForm();
+                setIsVariantFormOpen(true);
               }}
-              className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors"
+              className="inline-flex items-center space-x-1 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>+ Add New Raw Material to Master</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Pack Size / SKU</span>
             </button>
           </div>
-        </div>
 
-        {/* ============================================================== */}
-        {/* RECIPE CALCULATION SUMMARY & VARIANCE CARD */}
-        {/* ============================================================== */}
-        <div className="m-6 p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
-              <span className="text-xs uppercase font-bold tracking-wider text-slate-500">
-                Recipe Calculation Summary
-              </span>
-              <div className="flex items-baseline space-x-3 mt-1">
-                <span className="text-2xl font-black text-slate-900 font-mono">
-                  {totalCalculatedQuantity.toFixed(3)} {baseUnit}
+          {isVariantFormOpen && (
+            <form onSubmit={handleSaveVariant} className="p-4 bg-indigo-50/40 border-b border-indigo-100 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase text-indigo-950">
+                  {editingVariantId ? 'Edit Pack Size / SKU' : 'New Pack Size / SKU'}
                 </span>
-                <span className="text-xs text-slate-500">
-                  Total of {rows.filter((r) => r.rawMaterialId).length} ingredient(s)
-                </span>
+                <button type="button" onClick={() => setIsVariantFormOpen(false)} className="text-slate-400 hover:text-slate-700">
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-            </div>
-
-            {/* Formulation Balance Indicator */}
-            <div>
-              {isBalanced ? (
-                <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-bold shadow-2xs">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>Balanced Formulation ({baseQuantity.toFixed(3)} {baseUnit})</span>
+              {varError && <div className="p-2 text-xs text-red-700 bg-red-50 border border-red-200">{varError}</div>}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Pack Size *</label>
+                  <input type="text" required value={varPackLabel} onChange={(e) => setVarPackLabel(e.target.value)} placeholder="e.g. 200 GM" className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300" />
                 </div>
-              ) : isOverLimit ? (
-                <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-rose-100 border border-rose-300 text-rose-800 text-xs font-bold shadow-2xs">
-                  <AlertTriangle className="w-4 h-4 text-rose-600" />
-                  <span>
-                    Exceeds Limit: +{variance.toFixed(3)} {baseUnit}
-                  </span>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Unique SKU Code *</label>
+                  <input type="text" required value={varSku} onChange={(e) => setVarSku(e.target.value)} placeholder="e.g. TUR-200" className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 font-mono uppercase" />
                 </div>
-              ) : (
-                <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-amber-100 border border-amber-300 text-amber-800 text-xs font-bold shadow-2xs">
-                  <AlertTriangle className="w-4 h-4 text-amber-600" />
-                  <span>
-                    Variance: {variance > 0 ? `+${variance.toFixed(3)}` : variance.toFixed(3)} {baseUnit}
-                  </span>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Net Weight *</label>
+                  <div className="flex">
+                    <input type="number" step="any" min="0.001" required value={varWeightValue} onChange={(e) => setVarWeightValue(e.target.value)} className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 font-mono font-bold" />
+                    <select value={varWeightUnit} onChange={(e) => setVarWeightUnit(e.target.value)} className="px-1.5 py-1.5 text-xs bg-slate-100 border border-l-0 border-slate-300 font-semibold">
+                      <option value="GM">GM</option>
+                      <option value="KG">KG</option>
+                      <option value="ML">ML</option>
+                      <option value="LITRE">LTR</option>
+                      <option value="PCS">PCS</option>
+                    </select>
+                  </div>
                 </div>
-              )}
-            </div>
-          </div>
-
-          {/* Over-Limit Red Warning */}
-          {isOverLimit && (
-            <div className="p-4 bg-rose-50 rounded-xl border border-rose-300 flex items-start space-x-2.5 text-xs text-rose-800">
-              <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
-              <div>
-                <strong>Warning — Recipe Limit Exceeded:</strong> Total ingredient quantity (
-                <strong>{totalCalculatedQuantity.toFixed(3)} {baseUnit}</strong>) is more than the configured Finished Product Base (
-                <strong>{baseQuantity.toFixed(3)} {baseUnit}</strong>). Please reduce ingredient quantities or increase the Finished Product Base before saving.
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Unit</label>
+                  <select value={varPackUnit} onChange={(e) => setVarPackUnit(e.target.value)} className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 font-semibold">
+                    <option value="PACK">PACK</option>
+                    <option value="POUCH">POUCH</option>
+                    <option value="JAR">JAR</option>
+                    <option value="BOX">BOX</option>
+                    <option value="BAG">BAG</option>
+                    <option value="PCS">PCS</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Selling Price (₹) *</label>
+                  <input type="number" step="any" min="0" required value={varSellingPrice} onChange={(e) => setVarSellingPrice(e.target.value)} placeholder="Manual price" className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 font-mono font-bold" />
+                </div>
               </div>
-            </div>
+              <div className="flex justify-end space-x-2">
+                <button type="button" onClick={() => setIsVariantFormOpen(false)} className="px-3 py-1.5 text-xs bg-white border border-slate-300">Cancel</button>
+                <button type="submit" disabled={varSaving} className="inline-flex items-center space-x-1 px-4 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50">
+                  {varSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                  <span>{editingVariantId ? 'Update SKU' : 'Save SKU'}</span>
+                </button>
+              </div>
+            </form>
           )}
 
-          {/* Variance Explanation Alert & Input */}
-          {!isBalanced && !isOverLimit && (
-            <div className="p-4 bg-amber-50/80 rounded-xl border border-amber-200 space-y-2">
-              <div className="flex items-start space-x-2 text-xs text-amber-900">
-                <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
-                <p>
-                  <strong>Note on Recipe Total:</strong> The total recipe quantity ({totalCalculatedQuantity.toFixed(3)}{' '}
-                  {baseUnit}) does not equal the target finished base ({baseQuantity.toFixed(3)} {baseUnit}).
-                  If this variance is due to moisture loss, scrap/baking process loss, or intentional blend density, you
-                  may proceed by adding an explanation remark below.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-amber-900 mb-1">
-                  Explanation / Process Loss Remark
-                </label>
-                <input
-                  type="text"
-                  value={recipeRemarks}
-                  onChange={(e) => setRecipeRemarks(e.target.value)}
-                  placeholder="e.g. 50g moisture evaporation during roasting / milling process"
-                  className="w-full px-3 py-1.5 text-xs bg-white border border-amber-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500/20"
-                />
-              </div>
-            </div>
-          )}
-
-          {isBalanced && (
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                Recipe Version Notes (Optional)
-              </label>
-              <input
-                type="text"
-                value={recipeRemarks}
-                onChange={(e) => setRecipeRemarks(e.target.value)}
-                placeholder="e.g. Standard production formula v1 with approved spice blend ratio"
-                className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Footer Actions */}
-        <div className="p-6 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-4">
-          <div className="text-xs text-slate-500">
-            {product.recipes && product.recipes.length > 0
-              ? 'Saving an active recipe will automatically increment the formulation version (preserving historical batch integrity).'
-              : 'Saving will establish the initial Version 1 recipe formulation for this product.'}
-          </div>
-
-          <div className="flex items-center space-x-3">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSaveRecipe('DRAFT')}
-              className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg shadow-2xs transition-colors disabled:opacity-50"
-            >
-              Save as Draft
-            </button>
-
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSaveRecipe('ACTIVE')}
-              className="px-5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm shadow-blue-500/20 flex items-center space-x-2 transition-all disabled:opacity-50"
-            >
-              {saving ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Saving Recipe...</span>
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" />
-                  <span>Save & Activate Recipe</span>
-                </>
-              )}
-            </button>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <th className="py-2.5 px-4">Pack Size</th>
+                  <th className="py-2.5 px-4">SKU Code</th>
+                  <th className="py-2.5 px-4 text-right">Net Weight ({product.baseUnit})</th>
+                  <th className="py-2.5 px-4 text-right">Current Selling Price</th>
+                  <th className="py-2.5 px-4 text-center">Status</th>
+                  <th className="py-2.5 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(!product.variants || product.variants.length === 0) ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-slate-400">
+                      No Pack Sizes / SKUs added yet. Click <strong>Add Pack Size / SKU</strong> above.
+                    </td>
+                  </tr>
+                ) : (
+                  product.variants.map((v) => (
+                    <tr key={v.id} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-4 font-semibold text-slate-900">{v.packLabel} ({v.packUnit})</td>
+                      <td className="py-2.5 px-4 font-mono font-bold text-indigo-700">{v.sku || '-'}</td>
+                      <td className="py-2.5 px-4 text-right font-mono text-slate-700">{Number(v.packWeight).toFixed(3)} {product.baseUnit}</td>
+                      <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900">₹{Number(v.sellingPrice).toFixed(2)}</td>
+                      <td className="py-2.5 px-4 text-center">
+                        <span className={`px-2 py-0.5 text-[10px] font-bold border ${v.isActive ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-slate-100 text-slate-600 border-slate-300'}`}>
+                          {v.isActive ? 'ACTIVE' : 'INACTIVE'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        <div className="flex items-center justify-end space-x-1">
+                          <button type="button" onClick={() => startEditVariant(v)} className="p-1 text-slate-500 hover:text-indigo-700 border border-slate-200"><Edit3 className="w-3.5 h-3.5" /></button>
+                          <button type="button" onClick={() => handleToggleVariantStatus(v.id)} className="p-1 text-slate-500 hover:text-emerald-700 border border-slate-200"><Power className="w-3.5 h-3.5" /></button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
-          </>
-        )}
-      </div>
+      )}
 
-      {/* Edit Product Modal */}
+      {/* FG: CURRENT RECIPE / BOM (NO COSTING, NO VERSION HISTORY) */}
+      {pType === 'FG' && (
+        <form onSubmit={handleSaveRecipe} className="bg-white border border-slate-300 shadow-xs overflow-hidden">
+          <div className="p-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center space-x-2">
+              <Layers className="w-4 h-4 text-blue-600" />
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Current Recipe / BOM (RM + PM)</h2>
+                <p className="text-[11px] text-slate-500">Define Raw Materials (RM) &amp; Packaging Materials (PM) for this product.</p>
+              </div>
+            </div>
+            <div className="flex items-center space-x-2 text-xs">
+              <span className="font-semibold text-slate-700">Base Qty:</span>
+              <input type="number" step="any" min="0.001" value={baseQuantity} onChange={(e) => setBaseQuantity(e.target.value)} className="w-20 px-2 py-1 text-center font-mono font-bold border border-slate-300 bg-white" />
+              <span className="font-bold">{baseUnit}</span>
+              <button
+                type="button"
+                onClick={() => setRows((prev) => [...prev, { materialProductId: '', materialType: 'RM', unit: 'KG', quantity: '', remarks: '' }])}
+                className="inline-flex items-center space-x-1 px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Row</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <th className="py-2 px-4 w-24">Type</th>
+                  <th className="py-2 px-4">Material (RM / PM)</th>
+                  <th className="py-2 px-4 w-28">Quantity</th>
+                  <th className="py-2 px-4 w-28">Unit</th>
+                  <th className="py-2 px-4">Remarks</th>
+                  <th className="py-2 px-4 w-14 text-center"></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {rows.map((r, idx) => (
+                  <tr key={idx}>
+                    <td className="py-2 px-4">
+                      <select
+                        value={r.materialType}
+                        onChange={(e) => {
+                          const next = [...rows];
+                          next[idx] = { ...next[idx], materialType: e.target.value as 'RM' | 'PM', materialProductId: '' };
+                          setRows(next);
+                        }}
+                        className="w-full px-2 py-1 text-xs font-bold border border-slate-300 bg-white"
+                      >
+                        <option value="RM">RM</option>
+                        <option value="PM">PM</option>
+                      </select>
+                    </td>
+                    <td className="py-2 px-4">
+                      <select
+                        value={r.materialProductId}
+                        onChange={(e) => {
+                          const mat = materials.find((m) => m.id === e.target.value);
+                          const next = [...rows];
+                          next[idx] = {
+                            ...next[idx],
+                            materialProductId: e.target.value,
+                            materialType: mat?.productType === 'PM' ? 'PM' : 'RM',
+                            unit: mat?.baseUnit || next[idx].unit
+                          };
+                          setRows(next);
+                        }}
+                        className="w-full px-2 py-1 text-xs border border-slate-300 bg-white"
+                      >
+                        <option value="">-- Select {r.materialType} Material --</option>
+                        {materials
+                          .filter((m) => m.productType === r.materialType)
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>{m.productName} ({m.productCode}) [{m.baseUnit}]</option>
+                          ))}
+                      </select>
+                    </td>
+                    <td className="py-2 px-4">
+                      <input type="number" step="any" min="0.001" value={r.quantity} onChange={(e) => { const next = [...rows]; next[idx].quantity = e.target.value; setRows(next); }} className="w-full px-2 py-1 text-xs font-mono font-bold text-right border border-slate-300" />
+                    </td>
+                    <td className="py-2 px-4">
+                      <select value={r.unit} onChange={(e) => { const next = [...rows]; next[idx].unit = e.target.value; setRows(next); }} className="w-full px-2 py-1 text-xs border border-slate-300 bg-white font-mono">
+                        <option value="KG">KG</option><option value="GM">GM</option><option value="LITRE">LITRE</option><option value="ML">ML</option><option value="PCS">PCS</option><option value="BOX">BOX</option><option value="BAG">BAG</option><option value="PACK">PACK</option>
+                      </select>
+                    </td>
+                    <td className="py-2 px-4">
+                      <input type="text" value={r.remarks} onChange={(e) => { const next = [...rows]; next[idx].remarks = e.target.value; setRows(next); }} placeholder="Optional note..." className="w-full px-2 py-1 text-xs border border-slate-300" />
+                    </td>
+                    <td className="py-2 px-4 text-center">
+                      <button type="button" onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))} className="p-1 text-slate-400 hover:text-red-600"><Trash2 className="w-3.5 h-3.5" /></button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+            <input type="text" value={recipeRemarks} onChange={(e) => setRecipeRemarks(e.target.value)} placeholder="Recipe instructions..." className="flex-1 min-w-[200px] px-3 py-1.5 text-xs bg-white border border-slate-300" />
+            <button type="submit" disabled={saving} className="inline-flex items-center space-x-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50">
+              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              <span>Save Current Recipe</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* RELATED BATCH STOCK INFORMATION */}
+      {product.batches && product.batches.length > 0 && (
+        <div className="bg-white border border-slate-300 shadow-xs overflow-hidden">
+          <div className="p-4 border-b border-slate-200 bg-slate-50">
+            <h2 className="text-sm font-bold text-slate-900">Available Batch Stock</h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <th className="py-2 px-4">Batch No.</th>
+                  <th className="py-2 px-4">Pack Size / SKU</th>
+                  <th className="py-2 px-4">Warehouse</th>
+                  <th className="py-2 px-4">Mfg Date</th>
+                  <th className="py-2 px-4">Expiry Date</th>
+                  <th className="py-2 px-4 text-right">Available Qty ({product.baseUnit})</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {product.batches.map((b) => (
+                  <tr key={b.id}>
+                    <td className="py-2 px-4 font-mono font-bold text-slate-900">{b.batchNumber}</td>
+                    <td className="py-2 px-4">{b.packLabel ? `${b.packLabel} (${b.sku || ''})` : `Base (${product.baseUnit})`}</td>
+                    <td className="py-2 px-4">{b.warehouseName}</td>
+                    <td className="py-2 px-4 font-mono">{b.manufacturingDate ? new Date(b.manufacturingDate).toLocaleDateString('en-IN') : '-'}</td>
+                    <td className="py-2 px-4 font-mono">{b.expiryDate ? new Date(b.expiryDate).toLocaleDateString('en-IN') : '-'}</td>
+                    <td className="py-2 px-4 text-right font-mono font-bold text-emerald-700">{Number(b.availableQuantity).toFixed(3)} {product.baseUnit}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       <EditProductModal
         isOpen={isEditModalOpen}
         product={product}
         onClose={() => setIsEditModalOpen(false)}
-        onProductUpdated={(updated) => {
-          setProduct((prev) => (prev ? { ...prev, ...updated } : updated));
-          fetchProduct();
-        }}
+        onProductUpdated={() => fetchProduct()}
       />
 
-      {/* Delete Product Confirmation Dialog */}
       {isDeleteModalOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="relative w-full max-w-sm bg-white rounded-none shadow-2xl border border-slate-300 p-5 space-y-4">
-            <div className="flex items-center space-x-3 text-red-600">
-              <div className="w-9 h-9 rounded-none bg-red-100 flex items-center justify-center">
-                <AlertTriangle className="w-5 h-5 text-red-600" />
-              </div>
-              <div>
-                <h4 className="text-sm font-bold text-slate-900">Delete Product?</h4>
-                <p className="text-xs text-slate-500 font-mono">{product.productCode}</p>
-              </div>
-            </div>
-
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-300 shadow-2xl max-w-sm w-full p-5 space-y-4">
+            <h4 className="text-sm font-bold text-slate-900">Delete Product?</h4>
             <p className="text-xs text-slate-600">
-              Are you sure you want to permanently delete <strong>{product.productName}</strong>? All associated formulation recipes will also be removed.
+              Delete <strong>{product.productName}</strong> ({product.productCode}) permanently?
             </p>
-
-            <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={() => setIsDeleteModalOpen(false)}
-                disabled={deleting}
-                className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-800 border border-slate-300 rounded-none hover:bg-slate-50 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleDeleteProduct}
-                disabled={deleting}
-                className="px-3.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-none transition-colors disabled:opacity-50"
-              >
+            <div className="flex justify-end space-x-2 pt-2 border-t border-slate-200">
+              <button type="button" onClick={() => setIsDeleteModalOpen(false)} disabled={deleting} className="px-3 py-1.5 text-xs border border-slate-300">Cancel</button>
+              <button type="button" onClick={handleDeleteProduct} disabled={deleting} className="px-3 py-1.5 text-xs bg-red-600 text-white font-semibold">
                 {deleting ? 'Deleting...' : 'Confirm Delete'}
               </button>
             </div>
           </div>
         </div>
       )}
-
-      {/* Add Raw Material Modal */}
-      <AddRawMaterialModal
-        isOpen={isAddRmModalOpen}
-        onClose={() => setIsAddRmModalOpen(false)}
-        onItemCreated={handleRawMaterialCreated}
-      />
     </div>
   );
 };
-

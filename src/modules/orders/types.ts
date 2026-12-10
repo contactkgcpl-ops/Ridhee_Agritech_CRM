@@ -14,6 +14,9 @@ export interface OrderItemStockInfo {
     batchNumber: string;
     warehouseId: string;
     warehouseName: string;
+    packLabel?: string | null;
+    sku?: string | null;
+    expiryDate?: string | null;
     quantity: number;
     allocatedQuantity: number;
     availableQuantity: number;

@@ -88,6 +88,12 @@ export const App: React.FC = () => {
               <Route path="leads/:id" element={<PermissionRoute module="CRM"><CRMPage /></PermissionRoute>} />
               <Route path="products" element={<PermissionRoute module="INVENTORY"><ProductsPage /></PermissionRoute>} />
               <Route path="products/new" element={<PermissionRoute module="INVENTORY" action="CREATE"><ProductsPage /></PermissionRoute>} />
+              <Route path="products/categories" element={<PermissionRoute module="INVENTORY"><ProductsPage activeSection="categories" /></PermissionRoute>} />
+              <Route path="products/units" element={<PermissionRoute module="INVENTORY"><ProductsPage activeSection="units" /></PermissionRoute>} />
+              <Route path="products/brands" element={<PermissionRoute module="INVENTORY"><ProductsPage activeSection="brands" /></PermissionRoute>} />
+              <Route path="products/skus" element={<PermissionRoute module="INVENTORY"><ProductsPage activeSection="skus" /></PermissionRoute>} />
+              <Route path="products/pricing" element={<PermissionRoute module="INVENTORY"><ProductsPage activeSection="pricing" /></PermissionRoute>} />
+              <Route path="products/recipes" element={<PermissionRoute module="INVENTORY"><ProductsPage activeSection="recipes" /></PermissionRoute>} />
               <Route path="products/:id" element={<PermissionRoute module="INVENTORY"><ProductsPage /></PermissionRoute>} />
               <Route path="orders" element={<PermissionRoute module="ORDERS"><OrdersPage /></PermissionRoute>} />
               <Route path="orders/analytics" element={<PermissionRoute module="ORDERS"><OrderAnalyticsPage /></PermissionRoute>} />

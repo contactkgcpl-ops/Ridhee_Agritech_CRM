@@ -34,7 +34,6 @@ export const AddRawMaterialModal: React.FC<AddRawMaterialModalProps> = ({
       const res = await api.post('/products/raw-materials', {
         name: name.trim(),
         unit: 'KG',
-        standardCost: 0,
         categoryName: 'Raw Materials'
       });
 

@@ -26,7 +26,8 @@ import {
   Loader2,
   TrendingUp,
   Clock,
-  ChevronRight
+  ChevronRight,
+  Factory
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -39,13 +40,14 @@ import {
   Legend
 } from 'recharts';
 import { api } from '../services/api';
+import { ProductionEntryTab } from '../modules/inventory/ProductionEntryTab';
 
 export const InventoryPage: React.FC = () => {
   const { tab } = useParams<{ tab?: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const validTabs = ['dashboard', 'products', 'inward', 'outward', 'ledger', 'adjustments', 'reports'];
+  const validTabs = ['dashboard', 'products', 'production', 'inward', 'outward', 'ledger', 'adjustments', 'reports'];
   const activeTab = tab && validTabs.includes(tab) ? tab : 'dashboard';
 
   const handleTabChange = (t: string) => {
@@ -319,6 +321,7 @@ export const InventoryPage: React.FC = () => {
   const tabsConfig = [
     { key: 'dashboard', label: 'Inventory Dashboard', icon: Boxes },
     { key: 'products', label: 'Stock Product List', icon: Layers },
+    { key: 'production', label: 'Production & Batches', icon: Factory },
     { key: 'inward', label: 'Stock Inward (GRN)', icon: ArrowDownLeft },
     { key: 'outward', label: 'Stock Outward (Dispatches)', icon: ArrowUpRight },
     { key: 'ledger', label: 'Stock Ledger', icon: ClipboardList },
@@ -674,6 +677,10 @@ export const InventoryPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* TAB 2B: PRODUCTION ENTRY & BATCH STOCK                                */}
+      {/* ========================================================================= */}
+      {activeTab === 'production' && <ProductionEntryTab />}
 
       {/* ========================================================================= */}
       {/* TAB 3: STOCK INWARD (APPROVED GRN)                                        */}
