@@ -5,7 +5,119 @@ import { logActivity } from '../../services/audit.service';
 
 export class ProductController {
   // ==========================================
-  // PRODUCTS
+  // MASTERS (CATEGORIES, UNITS, BRANDS)
+  // ==========================================
+
+  static async getCategories(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.getCategories(req.user!.companyId);
+      return res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async createCategory(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.createCategory(req.user!.companyId, req.body);
+      return res.status(201).json({ success: true, message: 'Category created', data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async updateCategory(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.updateCategory(req.params.id, req.user!.companyId, req.body);
+      return res.json({ success: true, message: 'Category updated', data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async toggleCategoryStatus(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.toggleCategoryStatus(req.params.id, req.user!.companyId);
+      return res.json({ success: true, message: 'Category status updated', data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async getUnits(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.getUnits(req.user!.companyId);
+      return res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async createUnit(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.createUnit(req.user!.companyId, req.body);
+      return res.status(201).json({ success: true, message: 'Unit created', data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async updateUnit(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.updateUnit(req.params.id, req.user!.companyId, req.body);
+      return res.json({ success: true, message: 'Unit updated', data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async toggleUnitStatus(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.toggleUnitStatus(req.params.id, req.user!.companyId);
+      return res.json({ success: true, message: 'Unit status updated', data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async getBrands(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.getBrands(req.user!.companyId);
+      return res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async createBrand(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.createBrand(req.user!.companyId, req.body);
+      return res.status(201).json({ success: true, message: 'Brand created', data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async updateBrand(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.updateBrand(req.params.id, req.user!.companyId, req.body);
+      return res.json({ success: true, message: 'Brand updated', data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async toggleBrandStatus(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.toggleBrandStatus(req.params.id, req.user!.companyId);
+      return res.json({ success: true, message: 'Brand status updated', data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // ==========================================
+  // PRODUCTS (RM / PM / FG)
   // ==========================================
 
   static async getProducts(req: AuthRequest, res: Response, next: NextFunction) {
@@ -107,7 +219,7 @@ export class ProductController {
       const product = await ProductService.deleteProduct(req.params.id, req.user!.companyId);
       return res.json({
         success: true,
-        message: 'Product deleted/deactivated successfully',
+        message: 'Product deleted successfully',
         data: product
       });
     } catch (err) {
@@ -116,19 +228,29 @@ export class ProductController {
   }
 
   // ==========================================
-  // PACK VARIANTS
+  // PACK VARIANTS / SKUS & SELLING PRICES
   // ==========================================
+
+  static async getAllSkus(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.getAllSkus(req.user!.companyId, req.query as any);
+      return res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
 
   static async createProductVariant(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const variant = await ProductService.createProductVariant(
         req.params.id,
         req.user!.companyId,
-        req.body
+        req.body,
+        req.user!.id
       );
       return res.status(201).json({
         success: true,
-        message: 'Pack size saved successfully',
+        message: 'Pack size / SKU saved successfully',
         data: variant
       });
     } catch (err) {
@@ -146,7 +268,24 @@ export class ProductController {
       );
       return res.json({
         success: true,
-        message: 'Pack size updated successfully',
+        message: 'Pack size / SKU updated successfully',
+        data: variant
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async toggleVariantStatus(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const variant = await ProductService.toggleVariantStatus(
+        req.params.id,
+        req.params.variantId,
+        req.user!.companyId
+      );
+      return res.json({
+        success: true,
+        message: `SKU marked as ${variant.isActive ? 'Active' : 'Inactive'}`,
         data: variant
       });
     } catch (err) {
@@ -163,7 +302,7 @@ export class ProductController {
       );
       return res.json({
         success: true,
-        message: 'Pack size removed successfully',
+        message: 'Pack size / SKU removed successfully',
         data: variant
       });
     } catch (err) {
@@ -171,9 +310,44 @@ export class ProductController {
     }
   }
 
+  static async getSellingPrices(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.getSellingPrices(req.user!.companyId, req.query as any);
+      return res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async updateSellingPrice(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.updateSellingPrice(
+        req.user!.companyId,
+        req.user!.id,
+        req.body
+      );
+      return res.status(201).json({
+        success: true,
+        message: 'Selling price updated & history recorded',
+        data
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   // ==========================================
-  // RECIPES
+  // RECIPES / BOM (NO COSTING, NO VERSION HISTORY)
   // ==========================================
+
+  static async getAllRecipes(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await ProductService.getAllRecipes(req.user!.companyId);
+      return res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
 
   static async getProductRecipes(req: AuthRequest, res: Response, next: NextFunction) {
     try {
@@ -213,7 +387,7 @@ export class ProductController {
 
       return res.status(201).json({
         success: true,
-        message: `Recipe version ${recipe?.recipeVersion} saved successfully`,
+        message: 'Recipe / BOM saved successfully',
         data: recipe
       });
     } catch (err) {
@@ -222,15 +396,12 @@ export class ProductController {
   }
 
   // ==========================================
-  // RAW MATERIALS (Inventory Item Helpers)
+  // LEGACY RAW MATERIALS HELPERS (NO COSTING)
   // ==========================================
 
   static async getRawMaterials(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const result = await ProductService.getRawMaterials(
-        req.user!.companyId,
-        req.query
-      );
+      const result = await ProductService.getRawMaterials(req.user!.companyId, req.query as any);
       if (Array.isArray(result)) {
         return res.json({ success: true, data: result });
       }
@@ -245,7 +416,7 @@ export class ProductController {
       const item = await ProductService.createRawMaterial(req.user!.companyId, req.body);
       return res.status(201).json({
         success: true,
-        message: 'Raw material created successfully',
+        message: 'Material created successfully',
         data: item
       });
     } catch (err) {
@@ -255,14 +426,10 @@ export class ProductController {
 
   static async updateRawMaterial(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const item = await ProductService.updateRawMaterial(
-        req.params.id,
-        req.user!.companyId,
-        req.body
-      );
+      const item = await ProductService.updateRawMaterial(req.params.id, req.user!.companyId, req.body);
       return res.json({
         success: true,
-        message: 'Raw material updated successfully',
+        message: 'Material updated successfully',
         data: item
       });
     } catch (err) {
@@ -272,18 +439,10 @@ export class ProductController {
 
   static async deleteRawMaterial(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const result = await ProductService.deleteRawMaterial(
-        req.params.id,
-        req.user!.companyId
-      );
-      return res.json({
-        success: true,
-        message: 'Raw material deleted / deactivated successfully',
-        data: result
-      });
+      const result = await ProductService.deleteRawMaterial(req.params.id, req.user!.companyId);
+      return res.json({ success: true, ...result });
     } catch (err) {
       next(err);
     }
   }
 }
-

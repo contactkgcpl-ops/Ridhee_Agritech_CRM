@@ -46,8 +46,13 @@ model Company {
   notifications        Notification[]
   paymentVouchers      PaymentVoucher[]
   products             Product[]
+  productCategories    ProductCategory[]
+  unitMasters          UnitMaster[]
+  brandMasters         BrandMaster[]
+  sellingPriceHistories SellingPriceHistory[]
   productRecipes       ProductRecipe[]
   productionOrders     ProductionOrder[]
+  productionEntries    ProductionEntry[]
   productionPlans      ProductionPlan[]
   purchaseOrders       PurchaseOrder[]
   purchaseRequisitions PurchaseRequisition[]
@@ -1064,6 +1069,7 @@ model Warehouse {
   productionOrders  ProductionOrder[]
   batches           StockBatch[]
   stockTransactions StockTransaction[]
+  productionEntries ProductionEntry[]
   branch            Branch?            @relation(fields: [branchId], references: [id])
   company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
@@ -1082,16 +1088,19 @@ model StockBatch {
   manufacturingDate  DateTime?
   expiryDate         DateTime?
   isDepleted         Boolean             @default(false)
+  variantId          String?
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
   dispatchItems      DispatchItem[]
   materialIssueItems MaterialIssueItem[]
+  variant            ProductVariant?     @relation(fields: [variantId], references: [id])
   warehouse          Warehouse           @relation(fields: [warehouseId], references: [id])
   item               Item                @relation(fields: [itemId], references: [id], onDelete: Cascade)
   company            Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
   stockTransactions  StockTransaction[]
 
   @@unique([companyId, itemId, warehouseId, batchNumber])
+  @@index([companyId, variantId])
 }
 
 model StockTransaction {
@@ -1224,19 +1233,34 @@ model MaterialIssueItem {
 }
 
 model ProductionEntry {
-  id                String          @id @default(uuid())
-  productionOrderId String
+  id                String           @id @default(uuid())
+  companyId         String?
+  productionOrderId String?
+  productId         String?
+  variantId         String?
+  warehouseId       String?
   batchNumber       String
   actualQuantity    Decimal
-  wastageQuantity   Decimal         @default(0)
-  rejectionQuantity Decimal         @default(0)
-  startTime         DateTime
-  endTime           DateTime
+  unit              String           @default("KG")
+  manufacturingDate DateTime?
+  expiryDate        DateTime?
+  wastageQuantity   Decimal          @default(0)
+  rejectionQuantity Decimal          @default(0)
+  startTime         DateTime         @default(now())
+  endTime           DateTime         @default(now())
   operatorName      String?
   machineNumber     String?
   notes             String?
-  createdAt         DateTime        @default(now())
-  productionOrder   ProductionOrder @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
+  createdById       String?
+  createdAt         DateTime         @default(now())
+  company           Company?         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product           Product?         @relation(fields: [productId], references: [id])
+  variant           ProductVariant?  @relation(fields: [variantId], references: [id])
+  warehouse         Warehouse?       @relation(fields: [warehouseId], references: [id])
+  productionOrder   ProductionOrder? @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, productId])
+  @@index([companyId, batchNumber])
 }
 
 model ProductionCost {
@@ -1440,51 +1464,137 @@ model Leave {
   employee     Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
 }
 
+model ProductCategory {
+  id          String   @id @default(uuid())
+  companyId   String
+  name        String
+  code        String?
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, name])
+  @@index([companyId, isActive])
+}
+
+model UnitMaster {
+  id        String   @id @default(uuid())
+  companyId String
+  name      String
+  code      String
+  symbol    String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+}
+
+model BrandMaster {
+  id          String   @id @default(uuid())
+  companyId   String
+  name        String
+  code        String?
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, name])
+  @@index([companyId, isActive])
+}
+
 model Product {
-  id              String           @id @default(uuid())
-  companyId       String
-  productCode     String
-  productName     String
-  brand           String?
-  category        String
-  description     String?
-  baseUnit        String           @default("KG")
-  sellingPrice    Decimal          @default(0)
-  status          String           @default("ACTIVE")
-  createdById     String?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-  leadProducts    LeadProduct[]
-  createdBy       User?            @relation("CreatedProducts", fields: [createdById], references: [id])
-  company         Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  recipes         ProductRecipe[]
-  variants        ProductVariant[]
-  salesOrderItems SalesOrderItem[]
-  VendorProduct   VendorProduct[]
+  id                    String                @id @default(uuid())
+  companyId             String
+  productCode           String
+  productName           String
+  productType           String                @default("FG")
+  brand                 String?
+  category              String
+  description           String?
+  baseUnit              String                @default("KG")
+  purchaseUnit          String?
+  unitConversion        Decimal               @default(1)
+  packagingType         String?
+  dimensions            String?
+  hsnCode               String?
+  gstRate               Decimal               @default(18)
+  barcode               String?
+  imageUrl              String?
+  sellingPrice          Decimal               @default(0)
+  productionUse         Boolean               @default(true)
+  salesAllowed          Boolean               @default(true)
+  productionAllowed     Boolean               @default(true)
+  shelfLifeDays         Int?
+  trackBatch            Boolean               @default(true)
+  trackExpiry           Boolean               @default(false)
+  status                String                @default("ACTIVE")
+  createdById           String?
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  leadProducts          LeadProduct[]
+  createdBy             User?                 @relation("CreatedProducts", fields: [createdById], references: [id])
+  company               Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  recipes               ProductRecipe[]
+  recipeMaterialItems   ProductRecipeItem[]   @relation("RecipeMaterialProduct")
+  variants              ProductVariant[]
+  sellingPriceHistories SellingPriceHistory[]
+  productionEntries     ProductionEntry[]
+  salesOrderItems       SalesOrderItem[]
+  VendorProduct         VendorProduct[]
 
   @@unique([companyId, productCode])
   @@index([companyId, status])
+  @@index([companyId, productType])
   @@index([companyId, category])
 }
 
 model ProductVariant {
-  id              String           @id @default(uuid())
-  companyId       String
-  productId       String
-  packLabel       String
-  sku             String?
-  packWeight      Decimal
-  packUnit        String           @default("PACK")
-  packagingCost   Decimal          @default(0)
-  sellingPrice    Decimal
-  isCustomPrice   Boolean          @default(false)
-  isActive        Boolean          @default(true)
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-  product         Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
-  leadProducts    LeadProduct[]
-  salesOrderItems SalesOrderItem[]
+  id                    String                @id @default(uuid())
+  companyId             String
+  productId             String
+  packLabel             String
+  sku                   String?
+  packWeight            Decimal
+  packUnit              String                @default("PACK")
+  packagingCost         Decimal               @default(0)
+  sellingPrice          Decimal
+  isCustomPrice         Boolean               @default(true)
+  isActive              Boolean               @default(true)
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  product               Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
+  leadProducts          LeadProduct[]
+  salesOrderItems       SalesOrderItem[]
+  sellingPriceHistories SellingPriceHistory[]
+  stockBatches          StockBatch[]
+  productionEntries     ProductionEntry[]
 
+  @@unique([companyId, sku])
+  @@index([companyId, productId])
+}
+
+model SellingPriceHistory {
+  id            String         @id @default(uuid())
+  companyId     String
+  productId     String
+  variantId     String
+  sellingPrice  Decimal
+  effectiveFrom DateTime       @default(now())
+  notes         String?
+  createdById   String?
+  createdAt     DateTime       @default(now())
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product       Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant       ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, variantId, effectiveFrom])
   @@index([companyId, productId])
 }
 
@@ -1531,17 +1641,21 @@ model RawMaterial {
 }
 
 model ProductRecipeItem {
-  id            String        @id @default(uuid())
-  recipeId      String
-  rawMaterialId String
-  quantity      Decimal
-  unit          String        @default("KG")
-  remarks       String?
-  rawMaterial   RawMaterial   @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
-  recipe        ProductRecipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  id                String        @id @default(uuid())
+  recipeId          String
+  rawMaterialId     String?
+  materialProductId String?
+  materialType      String        @default("RM")
+  quantity          Decimal
+  unit              String        @default("KG")
+  remarks           String?
+  rawMaterial       RawMaterial?  @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
+  materialProduct   Product?      @relation("RecipeMaterialProduct", fields: [materialProductId], references: [id], onDelete: Cascade)
+  recipe            ProductRecipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
 
   @@index([recipeId])
   @@index([rawMaterialId])
+  @@index([materialProductId])
 }
 
 model LeadProduct {

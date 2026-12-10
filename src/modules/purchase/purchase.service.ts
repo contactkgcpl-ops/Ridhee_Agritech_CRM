@@ -940,7 +940,10 @@ export class PurchaseService {
           recipes: {
             include: {
               items: {
-                include: { rawMaterial: true }
+                include: {
+                  materialProduct: true,
+                  rawMaterial: true
+                }
               }
             },
             orderBy: { recipeVersion: 'desc' }
@@ -994,20 +997,37 @@ export class PurchaseService {
         const recipe = prod?.recipes?.find((r) => r.status === 'ACTIVE') || prod?.recipes?.find((r) => r.items.length > 0);
         if (recipe) {
           for (const ri of recipe.items) {
-            if (ri.rawMaterial) {
+            if (ri.materialProduct) {
+              const mp = ri.materialProduct;
               const existed = initialItems.some(
                 (it) =>
-                  it.itemCode.toUpperCase().trim() === ri.rawMaterial.materialCode.toUpperCase().trim() ||
-                  it.name.toLowerCase().trim() === ri.rawMaterial.name.toLowerCase().trim()
+                  it.itemCode.toUpperCase().trim() === mp.productCode.toUpperCase().trim() ||
+                  it.name.toLowerCase().trim() === mp.productName.toLowerCase().trim()
+              );
+              if (!existed) {
+                await InventorySyncService.ensureItemForProduct(prisma, companyId, {
+                  productId: mp.id,
+                  productCode: mp.productCode,
+                  productName: mp.productName,
+                  unit: mp.baseUnit
+                });
+                syncedNewItem = true;
+              }
+            } else if (ri.rawMaterial) {
+              const rm = ri.rawMaterial;
+              const existed = initialItems.some(
+                (it) =>
+                  it.itemCode.toUpperCase().trim() === rm.materialCode.toUpperCase().trim() ||
+                  it.name.toLowerCase().trim() === rm.name.toLowerCase().trim()
               );
               if (!existed) {
                 await InventorySyncService.ensureItemForRawMaterial(prisma, companyId, {
-                  rawMaterialId: ri.rawMaterial.id,
-                  materialCode: ri.rawMaterial.materialCode,
-                  name: ri.rawMaterial.name,
-                  unit: ri.rawMaterial.unit,
-                  standardCost: Number(ri.rawMaterial.standardCost || 0),
-                  category: ri.rawMaterial.category
+                  rawMaterialId: rm.id,
+                  materialCode: rm.materialCode,
+                  name: rm.name,
+                  unit: rm.unit,
+                  standardCost: 0,
+                  category: rm.category
                 });
                 syncedNewItem = true;
               }
@@ -1138,16 +1158,27 @@ export class PurchaseService {
           const multiplier = shortfallQty / baseQty;
 
           for (const ri of activeRecipe.items) {
+            const mp = ri.materialProduct;
             const rm = ri.rawMaterial;
-            if (!rm) continue;
-            const rawItem = findItemForRawMaterial(rm);
-            const targetUnit = (rawItem?.unit || rm.unit || 'KG').toUpperCase();
-            const perBaseInStockUnit = normalizeQuantityUnit(ri.quantity, ri.unit, targetUnit);
-            const requiredQty = Math.round(perBaseInStockUnit * multiplier * 10000) / 10000;
-            const currentStock = rawItem ? physicalStockMap.get(rawItem.id) || 0 : 0;
+            if (!mp && !rm) continue;
 
-            if (rawItem) {
-              addDemand(rawItem.id, requiredQty, {
+            const matItem = mp
+              ? items.find(
+                  (it) =>
+                    it.itemCode.toUpperCase().trim() === mp.productCode.toUpperCase().trim() ||
+                    it.name.toLowerCase().trim() === mp.productName.toLowerCase().trim()
+                )
+              : findItemForRawMaterial(rm);
+
+            const matUnit = (matItem?.unit || mp?.baseUnit || rm?.unit || 'KG').toUpperCase();
+            const matName = mp?.productName || rm?.name || 'Material';
+            const matCode = mp?.productCode || rm?.materialCode || '';
+            const perBaseInStockUnit = normalizeQuantityUnit(ri.quantity, ri.unit, matUnit);
+            const requiredQty = Math.round(perBaseInStockUnit * multiplier * 10000) / 10000;
+            const currentStock = matItem ? physicalStockMap.get(matItem.id) || 0 : 0;
+
+            if (matItem) {
+              addDemand(matItem.id, requiredQty, {
                 orderId: order.id,
                 orderNumber: order.orderNumber,
                 customerName: order.customer?.name || 'Customer',
@@ -1159,11 +1190,13 @@ export class PurchaseService {
             }
 
             ingredientsNeeded.push({
-              rawMaterialId: rm.id,
-              itemId: rawItem?.id || null,
-              name: rm.name,
-              code: rm.materialCode,
-              unit: targetUnit,
+              materialProductId: mp?.id || null,
+              rawMaterialId: rm?.id || null,
+              materialType: ri.materialType || mp?.productType || 'RM',
+              itemId: matItem?.id || null,
+              name: matName,
+              code: matCode,
+              unit: matUnit,
               requiredQty,
               inStock: currentStock
             });
@@ -1758,7 +1791,7 @@ export class PurchaseService {
             manufacturingDate: item.manufacturingDate ? new Date(item.manufacturingDate) : undefined,
             expiryDate: item.expiryDate ? new Date(item.expiryDate) : undefined,
             storageLocation: item.storageLocation || 'STORE-MAIN',
-            qcStatus: rejectedQty > 0 && acceptedQty === 0 ? 'REJECTED' : rejectedQty > 0 ? 'PARTIAL' : 'PASSED',
+            qcStatus: 'NOT_REQUIRED',
             rejectionReason: item.rejectionReason,
             remarks: item.remarks
           }

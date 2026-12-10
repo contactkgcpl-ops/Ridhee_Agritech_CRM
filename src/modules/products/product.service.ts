@@ -3,45 +3,338 @@ import { generateDocumentNumber } from '../../services/documentSequence.service'
 import { InventorySyncService } from '../../services/inventorySync.service';
 import { normalizeQuantityUnit } from '../../utils/unitConversion';
 
+const ALLOWED_PRODUCT_TYPES = ['RM', 'PM', 'FG'] as const;
+type ProductType = (typeof ALLOWED_PRODUCT_TYPES)[number];
+
+const DEFAULT_UNITS = [
+  { name: 'Kilogram', code: 'KG', symbol: 'kg' },
+  { name: 'Gram', code: 'GM', symbol: 'g' },
+  { name: 'Litre', code: 'LITRE', symbol: 'L' },
+  { name: 'Millilitre', code: 'ML', symbol: 'ml' },
+  { name: 'Piece', code: 'PCS', symbol: 'pcs' },
+  { name: 'Box', code: 'BOX', symbol: 'box' },
+  { name: 'Bag', code: 'BAG', symbol: 'bag' },
+  { name: 'Pack', code: 'PACK', symbol: 'pack' }
+];
+
 export class ProductService {
   // ==========================================
-  // 1. PRODUCTS LISTING & CRUD
+  // 0. INTERNAL MASTER & LEGACY SYNC HELPERS
   // ==========================================
 
-  private static computeRecipeCostPerBase(activeRecipe: any): number {
-    if (!activeRecipe || !activeRecipe.items) return 0;
-    const baseQty = Number(activeRecipe.baseQuantity) || 1;
-    let totalCost = 0;
-    for (const it of activeRecipe.items) {
-      const rmUnit = (it.rawMaterial?.unit || 'KG').toUpperCase();
-      const effectiveQty = normalizeQuantityUnit(it.quantity, it.unit || 'KG', rmUnit);
-      totalCost += effectiveQty * (Number(it.rawMaterial?.standardCost) || 0);
+  private static validateProductType(rawType?: string): ProductType {
+    const normalized = (rawType || 'FG').trim().toUpperCase();
+    if (!ALLOWED_PRODUCT_TYPES.includes(normalized as ProductType)) {
+      const err: any = new Error(
+        `Invalid Product Type "${rawType}". Only RM (Raw Material), PM (Packaging Material), and FG (Finished Goods) are supported.`
+      );
+      err.statusCode = 400;
+      throw err;
     }
-    return Number((totalCost / baseQty).toFixed(2));
+    return normalized as ProductType;
   }
 
-  private static enrichVariant(v: any, baseSellingPrice: number, rawMaterialCost: number) {
-    const packWeight = Number(v.packWeight) || 0;
-    const packagingCost = Number(v.packagingCost) || 0;
-    const sellingPrice = Number(v.sellingPrice) || 0;
-    const autoSellingPrice = Number((packWeight * baseSellingPrice + packagingCost).toFixed(2));
-    const materialCost = Number((packWeight * rawMaterialCost).toFixed(2));
-    const totalPackCost = Number((materialCost + packagingCost).toFixed(2));
-    const packMargin = Number((sellingPrice - totalPackCost).toFixed(2));
-    const packMarginPct = sellingPrice > 0 ? Number(((packMargin / sellingPrice) * 100).toFixed(1)) : 0;
+  private static resolveEffectivePriceFromHistory(
+    fallbackPrice: number,
+    histories?: Array<{ sellingPrice: any; effectiveFrom: Date; createdAt: Date }>
+  ): { currentPrice: number; effectiveFrom: Date | null } {
+    if (!histories || histories.length === 0) {
+      return { currentPrice: Number(fallbackPrice || 0), effectiveFrom: null };
+    }
+    const now = new Date();
+    const applicable = histories
+      .filter((h) => new Date(h.effectiveFrom) <= now)
+      .sort((a, b) => {
+        const diff = new Date(b.effectiveFrom).getTime() - new Date(a.effectiveFrom).getTime();
+        if (diff !== 0) return diff;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
 
+    if (applicable.length > 0) {
+      return {
+        currentPrice: Number(applicable[0].sellingPrice),
+        effectiveFrom: applicable[0].effectiveFrom
+      };
+    }
+
+    return { currentPrice: Number(fallbackPrice || 0), effectiveFrom: null };
+  }
+
+  private static async ensureLegacyDataSynced(companyId: string) {
+    // 1. Seed default units if none exist
+    const unitCount = await prisma.unitMaster.count({ where: { companyId } });
+    if (unitCount === 0) {
+      for (const u of DEFAULT_UNITS) {
+        await prisma.unitMaster.upsert({
+          where: { companyId_code: { companyId, code: u.code } },
+          update: {},
+          create: { companyId, name: u.name, code: u.code, symbol: u.symbol, isActive: true }
+        });
+      }
+    }
+
+    // 2. Mirror active legacy RawMaterial rows into unified RM Product rows if not already synced
+    const rawMaterials = await prisma.rawMaterial.findMany({
+      where: { companyId, status: 'ACTIVE' }
+    });
+    if (rawMaterials.length > 0) {
+      const existingProducts = await prisma.product.findMany({
+        where: { companyId },
+        select: { id: true, productCode: true, productName: true, productType: true }
+      });
+
+      for (const rm of rawMaterials) {
+        const exists = existingProducts.some(
+          (p) =>
+            p.productCode.toUpperCase() === rm.materialCode.toUpperCase() ||
+            (p.productType === 'RM' && p.productName.toLowerCase() === rm.name.toLowerCase())
+        );
+        if (!exists) {
+          await prisma.product.create({
+            data: {
+              companyId,
+              productCode: rm.materialCode,
+              productName: rm.name,
+              productType: 'RM',
+              category: rm.category || 'Raw Materials',
+              baseUnit: rm.unit || 'KG',
+              purchaseUnit: rm.unit || 'KG',
+              unitConversion: 1,
+              productionUse: true,
+              salesAllowed: false,
+              productionAllowed: false,
+              trackBatch: true,
+              trackExpiry: false,
+              status: 'ACTIVE'
+            }
+          });
+        }
+      }
+    }
+
+    // 3. Ensure distinct product categories and brands exist in CategoryMaster / BrandMaster
+    const products = await prisma.product.findMany({
+      where: { companyId },
+      select: { category: true, brand: true }
+    });
+
+    const catNames = Array.from(new Set(products.map((p) => p.category?.trim()).filter(Boolean))) as string[];
+    for (const name of catNames) {
+      await prisma.productCategory.upsert({
+        where: { companyId_name: { companyId, name } },
+        update: {},
+        create: {
+          companyId,
+          name,
+          code: name.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase() || 'CAT',
+          isActive: true
+        }
+      });
+    }
+
+    const brandNames = Array.from(new Set(products.map((p) => p.brand?.trim()).filter(Boolean))) as string[];
+    for (const name of brandNames) {
+      await prisma.brandMaster.upsert({
+        where: { companyId_name: { companyId, name } },
+        update: {},
+        create: {
+          companyId,
+          name,
+          code: name.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase() || 'BRD',
+          isActive: true
+        }
+      });
+    }
+  }
+
+  private static normalizeRecipeOutput(recipe: any) {
+    if (!recipe) return null;
     return {
-      ...v,
-      packWeight,
-      packagingCost,
-      sellingPrice,
-      autoSellingPrice,
-      materialCost,
-      totalPackCost,
-      packMargin,
-      packMarginPct
+      id: recipe.id,
+      productId: recipe.productId,
+      baseQuantity: Number(recipe.baseQuantity || 1),
+      baseUnit: recipe.baseUnit || 'KG',
+      status: recipe.status || 'ACTIVE',
+      remarks: recipe.remarks || null,
+      updatedAt: recipe.updatedAt,
+      items: (recipe.items || []).map((ri: any) => {
+        const matProd = ri.materialProduct;
+        const legacyRm = ri.rawMaterial;
+        const materialType = (ri.materialType || matProd?.productType || 'RM').toUpperCase();
+        return {
+          id: ri.id,
+          recipeId: ri.recipeId,
+          materialProductId: ri.materialProductId || null,
+          rawMaterialId: ri.rawMaterialId || null,
+          materialType,
+          materialCode: matProd?.productCode || legacyRm?.materialCode || 'MAT',
+          materialName: matProd?.productName || legacyRm?.name || 'Material',
+          quantity: Number(ri.quantity || 0),
+          unit: ri.unit || matProd?.baseUnit || legacyRm?.unit || 'KG',
+          remarks: ri.remarks || null
+        };
+      })
     };
   }
+
+  // ==========================================
+  // 1. CATEGORY, UNIT & BRAND MASTERS
+  // ==========================================
+
+  static async getCategories(companyId: string) {
+    await this.ensureLegacyDataSynced(companyId);
+    return prisma.productCategory.findMany({
+      where: { companyId },
+      orderBy: { name: 'asc' }
+    });
+  }
+
+  static async createCategory(companyId: string, data: { name: string; code?: string; description?: string }) {
+    if (!data.name?.trim()) throw new Error('Category Name is required');
+    const name = data.name.trim();
+    const existing = await prisma.productCategory.findUnique({
+      where: { companyId_name: { companyId, name } }
+    });
+    if (existing) throw new Error(`Category "${name}" already exists`);
+
+    return prisma.productCategory.create({
+      data: {
+        companyId,
+        name,
+        code: data.code?.trim().toUpperCase() || name.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase(),
+        description: data.description?.trim() || null,
+        isActive: true
+      }
+    });
+  }
+
+  static async updateCategory(id: string, companyId: string, data: { name?: string; code?: string; description?: string; isActive?: boolean }) {
+    const existing = await prisma.productCategory.findFirst({ where: { id, companyId } });
+    if (!existing) throw new Error('Category not found');
+
+    return prisma.productCategory.update({
+      where: { id },
+      data: {
+        name: data.name?.trim() || existing.name,
+        code: data.code !== undefined ? data.code.trim().toUpperCase() || null : existing.code,
+        description: data.description !== undefined ? data.description.trim() || null : existing.description,
+        isActive: data.isActive !== undefined ? data.isActive : existing.isActive
+      }
+    });
+  }
+
+  static async toggleCategoryStatus(id: string, companyId: string) {
+    const existing = await prisma.productCategory.findFirst({ where: { id, companyId } });
+    if (!existing) throw new Error('Category not found');
+    return prisma.productCategory.update({
+      where: { id },
+      data: { isActive: !existing.isActive }
+    });
+  }
+
+  static async getUnits(companyId: string) {
+    await this.ensureLegacyDataSynced(companyId);
+    return prisma.unitMaster.findMany({
+      where: { companyId },
+      orderBy: { code: 'asc' }
+    });
+  }
+
+  static async createUnit(companyId: string, data: { name: string; code: string; symbol?: string }) {
+    if (!data.name?.trim() || !data.code?.trim()) throw new Error('Unit Name and Code are required');
+    const code = data.code.trim().toUpperCase();
+    const existing = await prisma.unitMaster.findUnique({
+      where: { companyId_code: { companyId, code } }
+    });
+    if (existing) throw new Error(`Unit code "${code}" already exists`);
+
+    return prisma.unitMaster.create({
+      data: {
+        companyId,
+        name: data.name.trim(),
+        code,
+        symbol: data.symbol?.trim() || code.toLowerCase(),
+        isActive: true
+      }
+    });
+  }
+
+  static async updateUnit(id: string, companyId: string, data: { name?: string; code?: string; symbol?: string; isActive?: boolean }) {
+    const existing = await prisma.unitMaster.findFirst({ where: { id, companyId } });
+    if (!existing) throw new Error('Unit not found');
+    return prisma.unitMaster.update({
+      where: { id },
+      data: {
+        name: data.name?.trim() || existing.name,
+        code: data.code?.trim().toUpperCase() || existing.code,
+        symbol: data.symbol !== undefined ? data.symbol.trim() || null : existing.symbol,
+        isActive: data.isActive !== undefined ? data.isActive : existing.isActive
+      }
+    });
+  }
+
+  static async toggleUnitStatus(id: string, companyId: string) {
+    const existing = await prisma.unitMaster.findFirst({ where: { id, companyId } });
+    if (!existing) throw new Error('Unit not found');
+    return prisma.unitMaster.update({
+      where: { id },
+      data: { isActive: !existing.isActive }
+    });
+  }
+
+  static async getBrands(companyId: string) {
+    await this.ensureLegacyDataSynced(companyId);
+    return prisma.brandMaster.findMany({
+      where: { companyId },
+      orderBy: { name: 'asc' }
+    });
+  }
+
+  static async createBrand(companyId: string, data: { name: string; code?: string; description?: string }) {
+    if (!data.name?.trim()) throw new Error('Brand Name is required');
+    const name = data.name.trim();
+    const existing = await prisma.brandMaster.findUnique({
+      where: { companyId_name: { companyId, name } }
+    });
+    if (existing) throw new Error(`Brand "${name}" already exists`);
+
+    return prisma.brandMaster.create({
+      data: {
+        companyId,
+        name,
+        code: data.code?.trim().toUpperCase() || name.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase(),
+        description: data.description?.trim() || null,
+        isActive: true
+      }
+    });
+  }
+
+  static async updateBrand(id: string, companyId: string, data: { name?: string; code?: string; description?: string; isActive?: boolean }) {
+    const existing = await prisma.brandMaster.findFirst({ where: { id, companyId } });
+    if (!existing) throw new Error('Brand not found');
+    return prisma.brandMaster.update({
+      where: { id },
+      data: {
+        name: data.name?.trim() || existing.name,
+        code: data.code !== undefined ? data.code.trim().toUpperCase() || null : existing.code,
+        description: data.description !== undefined ? data.description.trim() || null : existing.description,
+        isActive: data.isActive !== undefined ? data.isActive : existing.isActive
+      }
+    });
+  }
+
+  static async toggleBrandStatus(id: string, companyId: string) {
+    const existing = await prisma.brandMaster.findFirst({ where: { id, companyId } });
+    if (!existing) throw new Error('Brand not found');
+    return prisma.brandMaster.update({
+      where: { id },
+      data: { isActive: !existing.isActive }
+    });
+  }
+
+  // ==========================================
+  // 2. PRODUCT MASTER (UNIFIED RM / PM / FG)
+  // ==========================================
 
   static async getProducts(
     companyId: string,
@@ -49,19 +342,26 @@ export class ProductService {
       page?: number | string;
       limit?: number | string;
       search?: string;
+      productType?: string;
       category?: string;
       brand?: string;
       status?: string;
+      salesAllowed?: string;
       sortBy?: string;
       sortOrder?: 'asc' | 'desc';
     }
   ) {
+    await this.ensureLegacyDataSynced(companyId);
+
     const page = Math.max(1, Number(query.page) || 1);
-    const limit = Math.max(1, Math.min(100, Number(query.limit) || 10));
+    const limit = Math.max(1, Math.min(200, Number(query.limit) || 10));
     const skip = (page - 1) * limit;
 
     const where: any = { companyId };
 
+    if (query.productType && query.productType !== 'ALL') {
+      where.productType = this.validateProductType(query.productType);
+    }
     if (query.status && query.status !== 'ALL') {
       where.status = query.status;
     }
@@ -71,6 +371,10 @@ export class ProductService {
     if (query.brand && query.brand !== 'ALL') {
       where.brand = query.brand;
     }
+    if (query.salesAllowed === 'true') {
+      where.productType = 'FG';
+      where.salesAllowed = true;
+    }
     if (query.search && query.search.trim()) {
       const s = query.search.trim();
       where.OR = [
@@ -78,14 +382,26 @@ export class ProductService {
         { productCode: { contains: s } },
         { brand: { contains: s } },
         { category: { contains: s } },
-        { description: { contains: s } }
+        { barcode: { contains: s } },
+        { hsnCode: { contains: s } }
       ];
     }
 
     const sortBy = query.sortBy || 'createdAt';
     const sortOrder = query.sortOrder || 'desc';
 
-    const [total, products, totalActive, totalInactive, totalCategories, distinctBrands] = await Promise.all([
+    const [
+      total,
+      products,
+      totalAll,
+      totalRM,
+      totalPM,
+      totalFG,
+      totalActive,
+      totalInactive,
+      totalCategories,
+      distinctBrands
+    ] = await Promise.all([
       prisma.product.count({ where }),
       prisma.product.findMany({
         where,
@@ -94,35 +410,28 @@ export class ProductService {
         orderBy: { [sortBy]: sortOrder },
         include: {
           variants: {
-            where: { isActive: true },
-            orderBy: { packWeight: 'asc' }
+            orderBy: { packWeight: 'asc' },
+            include: {
+              sellingPriceHistories: {
+                orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
+                take: 10
+              }
+            }
           },
           recipes: {
-            orderBy: { recipeVersion: 'desc' },
             take: 1,
-            select: {
-              id: true,
-              recipeVersion: true,
-              status: true,
-              baseQuantity: true,
-              baseUnit: true,
-              totalQuantity: true,
+            orderBy: { updatedAt: 'desc' },
+            include: {
               items: {
-                select: {
-                  id: true,
-                  quantity: true,
-                  unit: true,
+                include: {
+                  materialProduct: {
+                    select: { id: true, productCode: true, productName: true, productType: true, baseUnit: true }
+                  },
                   rawMaterial: {
-                    select: {
-                      id: true,
-                      name: true,
-                      unit: true,
-                      standardCost: true
-                    }
+                    select: { id: true, materialCode: true, name: true, unit: true }
                   }
                 }
-              },
-              _count: { select: { items: true } }
+              }
             }
           },
           _count: {
@@ -135,6 +444,10 @@ export class ProductService {
           }
         }
       }),
+      prisma.product.count({ where: { companyId } }),
+      prisma.product.count({ where: { companyId, productType: 'RM' } }),
+      prisma.product.count({ where: { companyId, productType: 'PM' } }),
+      prisma.product.count({ where: { companyId, productType: 'FG' } }),
       prisma.product.count({ where: { companyId, status: 'ACTIVE' } }),
       prisma.product.count({ where: { companyId, status: 'INACTIVE' } }),
       prisma.product.findMany({
@@ -149,50 +462,82 @@ export class ProductService {
       })
     ]);
 
-    // Fetch matching inventory items and stock batches to expose real-time stock on catalog products
     const [inventoryItems, stockMap] = await Promise.all([
       prisma.item.findMany({
         where: { companyId },
-        select: { id: true, itemCode: true, name: true, unit: true, standardCost: true }
+        select: { id: true, itemCode: true, name: true, unit: true }
       }),
       InventorySyncService.getStockSummaryMap(prisma, companyId)
     ]);
 
-    // Enriched with Recipe Status, Formulation Cost, Variants, and Live Inventory Stock
     const enriched = products.map((p) => {
-      const activeRecipe = p.recipes.find((r) => r.status === 'ACTIVE') || p.recipes[0];
-      const hasRecipe = p.recipes.length > 0;
-
       const matchedItem = inventoryItems.find(
         (it) =>
           it.itemCode.toUpperCase().trim() === p.productCode.toUpperCase().trim() ||
           it.name.toLowerCase().trim() === p.productName.toLowerCase().trim()
       );
       const stockStats = matchedItem ? stockMap.get(matchedItem.id) : undefined;
+      const activeRecipe = p.recipes[0] ? this.normalizeRecipeOutput(p.recipes[0]) : null;
+      const hasRecipe = Boolean(activeRecipe && activeRecipe.items.length > 0);
 
-      const rawMaterialCost = this.computeRecipeCostPerBase(activeRecipe);
-      const sellingPrice = Number(p.sellingPrice) || 0;
-      const margin = Number((sellingPrice - rawMaterialCost).toFixed(2));
-      const marginPct = sellingPrice > 0 ? Number(((margin / sellingPrice) * 100).toFixed(1)) : 0;
+      const enrichedVariants = (p.variants || []).map((v) => {
+        const eff = this.resolveEffectivePriceFromHistory(Number(v.sellingPrice), v.sellingPriceHistories);
+        return {
+          id: v.id,
+          companyId: v.companyId,
+          productId: v.productId,
+          packLabel: v.packLabel,
+          sku: v.sku,
+          packWeight: Number(v.packWeight),
+          packUnit: v.packUnit,
+          sellingPrice: eff.currentPrice,
+          effectiveFrom: eff.effectiveFrom,
+          isActive: v.isActive,
+          createdAt: v.createdAt,
+          updatedAt: v.updatedAt
+        };
+      });
+
+      const activeVariants = enrichedVariants.filter((v) => v.isActive);
 
       return {
-        ...p,
+        id: p.id,
+        companyId: p.companyId,
+        productCode: p.productCode,
+        productName: p.productName,
+        productType: (p.productType || 'FG') as ProductType,
+        brand: p.brand,
+        category: p.category,
+        description: p.description,
+        baseUnit: p.baseUnit,
+        purchaseUnit: p.purchaseUnit,
+        unitConversion: Number(p.unitConversion || 1),
+        packagingType: p.packagingType,
+        dimensions: p.dimensions,
+        hsnCode: p.hsnCode,
+        gstRate: Number(p.gstRate ?? 18),
+        barcode: p.barcode,
+        imageUrl: p.imageUrl,
+        sellingPrice: p.productType === 'FG' ? Number(p.sellingPrice || 0) : 0,
+        productionUse: p.productionUse,
+        salesAllowed: p.salesAllowed,
+        productionAllowed: p.productionAllowed,
+        shelfLifeDays: p.shelfLifeDays,
+        trackBatch: p.trackBatch,
+        trackExpiry: p.trackExpiry,
+        status: p.status,
         itemId: matchedItem?.id || null,
         currentStock: stockStats?.totalStock || 0,
         allocatedStock: stockStats?.allocatedStock || 0,
         availableStock: stockStats?.availableStock || 0,
-        sellingPrice,
-        rawMaterialCost,
-        margin,
-        marginPct,
         hasRecipe,
-        recipeStatus: hasRecipe
-          ? activeRecipe?.status === 'ACTIVE'
-            ? 'Available'
-            : 'Draft'
-          : 'Not Added',
+        recipeStatus: hasRecipe ? 'Available' : 'Not Added',
         activeRecipe,
-        variants: (p.variants || []).map((v) => this.enrichVariant(v, sellingPrice, rawMaterialCost))
+        variants: enrichedVariants,
+        activeVariantsCount: activeVariants.length,
+        _count: p._count,
+        createdAt: p.createdAt,
+        updatedAt: p.updatedAt
       };
     });
 
@@ -205,7 +550,10 @@ export class ProductService {
         totalPages: Math.ceil(total / limit)
       },
       metrics: {
-        totalProducts: total,
+        totalProducts: totalAll,
+        totalRM,
+        totalPM,
+        totalFG,
         totalActive,
         totalInactive,
         categories: totalCategories.map((c) => c.category),
@@ -223,23 +571,24 @@ export class ProductService {
       include: {
         createdBy: { select: { id: true, firstName: true, lastName: true } },
         variants: {
-          where: { isActive: true },
-          orderBy: { packWeight: 'asc' }
+          orderBy: { packWeight: 'asc' },
+          include: {
+            sellingPriceHistories: {
+              orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }]
+            }
+          }
         },
         recipes: {
-          orderBy: { recipeVersion: 'desc' },
+          take: 1,
+          orderBy: { updatedAt: 'desc' },
           include: {
             items: {
               include: {
+                materialProduct: {
+                  select: { id: true, productCode: true, productName: true, productType: true, baseUnit: true }
+                },
                 rawMaterial: {
-                  select: {
-                    id: true,
-                    materialCode: true,
-                    name: true,
-                    unit: true,
-                    category: true,
-                    standardCost: true
-                  }
+                  select: { id: true, materialCode: true, name: true, unit: true }
                 }
               }
             }
@@ -247,6 +596,8 @@ export class ProductService {
         },
         _count: {
           select: {
+            recipes: true,
+            variants: true,
             leadProducts: true,
             salesOrderItems: true
           }
@@ -256,26 +607,91 @@ export class ProductService {
 
     if (!product) throw new Error('Product not found');
 
-    const activeRecipe = product.recipes.find((r) => r.status === 'ACTIVE') || product.recipes[0] || null;
-    const rawMaterialCost = this.computeRecipeCostPerBase(activeRecipe);
-    const sellingPrice = Number(product.sellingPrice) || 0;
-    const margin = Number((sellingPrice - rawMaterialCost).toFixed(2));
-    const marginPct = sellingPrice > 0 ? Number(((margin / sellingPrice) * 100).toFixed(1)) : 0;
+    const activeRecipe = product.recipes[0] ? this.normalizeRecipeOutput(product.recipes[0]) : null;
+    const enrichedVariants = (product.variants || []).map((v) => {
+      const eff = this.resolveEffectivePriceFromHistory(Number(v.sellingPrice), v.sellingPriceHistories);
+      return {
+        id: v.id,
+        companyId: v.companyId,
+        productId: v.productId,
+        packLabel: v.packLabel,
+        sku: v.sku,
+        packWeight: Number(v.packWeight),
+        packUnit: v.packUnit,
+        sellingPrice: eff.currentPrice,
+        effectiveFrom: eff.effectiveFrom,
+        isActive: v.isActive,
+        priceHistoryCount: v.sellingPriceHistories.length,
+        createdAt: v.createdAt,
+        updatedAt: v.updatedAt
+      };
+    });
+
+    // Lookup related stock batches via linked Inventory Item
+    const matchedItem = await prisma.item.findFirst({
+      where: {
+        companyId: product.companyId,
+        OR: [{ itemCode: product.productCode }, { name: product.productName }]
+      },
+      include: {
+        batches: {
+          where: { isDepleted: false, quantity: { gt: 0 } },
+          include: {
+            warehouse: { select: { id: true, name: true, code: true } },
+            variant: { select: { id: true, packLabel: true, sku: true, packUnit: true } }
+          },
+          orderBy: { createdAt: 'desc' }
+        }
+      }
+    });
 
     return {
-      ...product,
-      sellingPrice,
-      rawMaterialCost,
-      margin,
-      marginPct,
-      hasRecipe: product.recipes.length > 0,
-      recipeStatus: product.recipes.length > 0
-        ? activeRecipe?.status === 'ACTIVE'
-          ? 'Available'
-          : 'Draft'
-        : 'Not Added',
+      id: product.id,
+      companyId: product.companyId,
+      productCode: product.productCode,
+      productName: product.productName,
+      productType: (product.productType || 'FG') as ProductType,
+      brand: product.brand,
+      category: product.category,
+      description: product.description,
+      baseUnit: product.baseUnit,
+      purchaseUnit: product.purchaseUnit,
+      unitConversion: Number(product.unitConversion || 1),
+      packagingType: product.packagingType,
+      dimensions: product.dimensions,
+      hsnCode: product.hsnCode,
+      gstRate: Number(product.gstRate ?? 18),
+      barcode: product.barcode,
+      imageUrl: product.imageUrl,
+      sellingPrice: product.productType === 'FG' ? Number(product.sellingPrice || 0) : 0,
+      productionUse: product.productionUse,
+      salesAllowed: product.salesAllowed,
+      productionAllowed: product.productionAllowed,
+      shelfLifeDays: product.shelfLifeDays,
+      trackBatch: product.trackBatch,
+      trackExpiry: product.trackExpiry,
+      status: product.status,
+      hasRecipe: Boolean(activeRecipe && activeRecipe.items.length > 0),
+      recipeStatus: activeRecipe && activeRecipe.items.length > 0 ? 'Available' : 'Not Added',
       activeRecipe,
-      variants: (product.variants || []).map((v) => this.enrichVariant(v, sellingPrice, rawMaterialCost))
+      recipes: activeRecipe ? [activeRecipe] : [],
+      variants: enrichedVariants,
+      batches: (matchedItem?.batches || []).map((b) => ({
+        id: b.id,
+        batchNumber: b.batchNumber,
+        variantId: b.variantId,
+        sku: b.variant?.sku || null,
+        packLabel: b.variant?.packLabel || null,
+        warehouseName: b.warehouse?.name || 'Warehouse',
+        quantity: Number(b.quantity),
+        allocatedQuantity: Number(b.allocatedQuantity),
+        availableQuantity: Math.max(0, Number(b.quantity) - Number(b.allocatedQuantity)),
+        manufacturingDate: b.manufacturingDate,
+        expiryDate: b.expiryDate
+      })),
+      _count: product._count,
+      createdAt: product.createdAt,
+      updatedAt: product.updatedAt
     };
   }
 
@@ -284,11 +700,26 @@ export class ProductService {
     userId: string,
     data: {
       productName: string;
+      productType?: string;
       brand?: string;
       category?: string;
       description?: string;
       baseUnit?: string;
+      purchaseUnit?: string;
+      unitConversion?: number | string;
+      packagingType?: string;
+      dimensions?: string;
+      hsnCode?: string;
+      gstRate?: number | string;
+      barcode?: string;
+      imageUrl?: string;
       sellingPrice?: number | string;
+      productionUse?: boolean;
+      salesAllowed?: boolean;
+      productionAllowed?: boolean;
+      shelfLifeDays?: number | string;
+      trackBatch?: boolean;
+      trackExpiry?: boolean;
       status?: string;
       productCode?: string;
     }
@@ -297,32 +728,74 @@ export class ProductService {
       throw new Error('Product Name is required');
     }
 
-    // Check duplicate name within company
+    const productType = this.validateProductType(data.productType);
+
     const existing = await prisma.product.findFirst({
-      where: {
-        companyId,
-        productName: data.productName.trim()
-      }
+      where: { companyId, productName: data.productName.trim() }
     });
     if (existing) {
       throw new Error(`A product with the name "${data.productName.trim()}" already exists`);
     }
 
+    const seqPrefix = productType === 'RM' ? 'RM' : productType === 'PM' ? 'PM' : 'FG';
+    const seqType = productType === 'RM' ? 'ITEM_RAW' : productType === 'PM' ? 'ITEM_PACK' : 'PRODUCT';
     const productCode =
-      data.productCode?.trim() ||
-      (await generateDocumentNumber(companyId, 'PRODUCT', 'PRD'));
+      data.productCode?.trim().toUpperCase() ||
+      (await generateDocumentNumber(companyId, seqType, seqPrefix));
+
+    const categoryName = data.category?.trim() || (productType === 'RM' ? 'Raw Materials' : productType === 'PM' ? 'Packaging Materials' : 'General');
+    const brandName = data.brand?.trim() || null;
 
     return prisma.$transaction(async (tx) => {
+      await tx.productCategory.upsert({
+        where: { companyId_name: { companyId, name: categoryName } },
+        update: {},
+        create: {
+          companyId,
+          name: categoryName,
+          code: categoryName.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase() || 'CAT',
+          isActive: true
+        }
+      });
+
+      if (brandName) {
+        await tx.brandMaster.upsert({
+          where: { companyId_name: { companyId, name: brandName } },
+          update: {},
+          create: {
+            companyId,
+            name: brandName,
+            code: brandName.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase() || 'BRD',
+            isActive: true
+          }
+        });
+      }
+
       const created = await tx.product.create({
         data: {
           companyId,
           productCode,
           productName: data.productName.trim(),
-          brand: data.brand?.trim() || null,
-          category: data.category?.trim() || 'General',
-          description: data.description?.trim(),
+          productType,
+          brand: brandName,
+          category: categoryName,
+          description: data.description?.trim() || null,
           baseUnit: data.baseUnit?.trim().toUpperCase() || 'KG',
-          sellingPrice: data.sellingPrice !== undefined && data.sellingPrice !== null ? Number(data.sellingPrice) : 0,
+          purchaseUnit: productType === 'RM' ? (data.purchaseUnit?.trim().toUpperCase() || data.baseUnit?.trim().toUpperCase() || 'KG') : null,
+          unitConversion: productType === 'RM' ? Math.max(0.0001, Number(data.unitConversion || 1)) : 1,
+          packagingType: productType === 'PM' ? (data.packagingType?.trim() || 'POUCH') : null,
+          dimensions: productType === 'PM' ? (data.dimensions?.trim() || null) : null,
+          hsnCode: data.hsnCode?.trim() || null,
+          gstRate: data.gstRate !== undefined && data.gstRate !== '' ? Number(data.gstRate) : 18,
+          barcode: data.barcode?.trim() || null,
+          imageUrl: data.imageUrl?.trim() || null,
+          sellingPrice: productType === 'FG' && data.sellingPrice !== undefined && data.sellingPrice !== '' ? Number(data.sellingPrice) : 0,
+          productionUse: productType === 'FG' ? false : data.productionUse !== undefined ? Boolean(data.productionUse) : true,
+          salesAllowed: productType === 'FG' ? (data.salesAllowed !== undefined ? Boolean(data.salesAllowed) : true) : false,
+          productionAllowed: productType === 'FG' ? (data.productionAllowed !== undefined ? Boolean(data.productionAllowed) : true) : false,
+          shelfLifeDays: productType === 'FG' && data.shelfLifeDays ? Number(data.shelfLifeDays) : null,
+          trackBatch: data.trackBatch !== undefined ? Boolean(data.trackBatch) : true,
+          trackExpiry: productType === 'PM' ? false : data.trackExpiry !== undefined ? Boolean(data.trackExpiry) : false,
           status: data.status || 'ACTIVE',
           createdById: userId
         }
@@ -336,84 +809,203 @@ export class ProductService {
         sellingPrice: Number(created.sellingPrice || 0)
       });
 
+      // Keep legacy RawMaterial table synchronized if RM product created
+      if (productType === 'RM') {
+        await tx.rawMaterial.upsert({
+          where: { companyId_name: { companyId, name: created.productName } },
+          update: { unit: created.baseUnit, category: categoryName, status: created.status },
+          create: {
+            companyId,
+            materialCode: created.productCode,
+            name: created.productName,
+            category: categoryName,
+            unit: created.baseUnit,
+            standardCost: 0,
+            status: created.status
+          }
+        });
+      }
+
       return created;
     });
   }
 
-  static async updateProduct(
-    id: string,
-    companyId: string,
-    data: {
-      productName?: string;
-      brand?: string;
-      category?: string;
-      description?: string;
-      baseUnit?: string;
-      sellingPrice?: number | string;
-      status?: string;
-    }
-  ) {
+  static async updateProduct(id: string, companyId: string, data: any) {
     const existing = await prisma.product.findUnique({ where: { id } });
     if (!existing || existing.companyId !== companyId) {
       throw new Error('Product not found');
     }
 
+    const nextType = data.productType ? this.validateProductType(data.productType) : (existing.productType as ProductType);
+
     if (data.productName && data.productName.trim() !== existing.productName) {
       const duplicate = await prisma.product.findFirst({
-        where: {
-          companyId,
-          id: { not: id },
-          productName: data.productName.trim()
-        }
+        where: { companyId, id: { not: id }, productName: data.productName.trim() }
       });
       if (duplicate) {
         throw new Error(`A product with the name "${data.productName.trim()}" already exists`);
       }
     }
 
-    const newBasePrice =
-      data.sellingPrice !== undefined ? Number(data.sellingPrice) : Number(existing.sellingPrice);
+    const categoryName = data.category?.trim() || existing.category;
+    const brandName = data.brand !== undefined ? (data.brand?.trim() || null) : existing.brand;
 
     return prisma.$transaction(async (tx) => {
+      await tx.productCategory.upsert({
+        where: { companyId_name: { companyId, name: categoryName } },
+        update: {},
+        create: {
+          companyId,
+          name: categoryName,
+          code: categoryName.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase() || 'CAT',
+          isActive: true
+        }
+      });
+
+      if (brandName) {
+        await tx.brandMaster.upsert({
+          where: { companyId_name: { companyId, name: brandName } },
+          update: {},
+          create: {
+            companyId,
+            name: brandName,
+            code: brandName.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase() || 'BRD',
+            isActive: true
+          }
+        });
+      }
+
       const updated = await tx.product.update({
         where: { id },
         data: {
           productName: data.productName?.trim() || existing.productName,
-          brand: data.brand !== undefined ? data.brand?.trim() || null : existing.brand,
-          category: data.category?.trim() || existing.category,
+          productType: nextType,
+          brand: brandName,
+          category: categoryName,
           description: data.description !== undefined ? data.description : existing.description,
           baseUnit: data.baseUnit ? data.baseUnit.trim().toUpperCase() : existing.baseUnit,
-          sellingPrice: newBasePrice,
+          purchaseUnit: nextType === 'RM' ? (data.purchaseUnit !== undefined ? data.purchaseUnit?.trim().toUpperCase() || existing.baseUnit : existing.purchaseUnit) : null,
+          unitConversion: nextType === 'RM' ? (data.unitConversion !== undefined ? Math.max(0.0001, Number(data.unitConversion)) : existing.unitConversion) : 1,
+          packagingType: nextType === 'PM' ? (data.packagingType !== undefined ? data.packagingType : existing.packagingType) : null,
+          dimensions: nextType === 'PM' ? (data.dimensions !== undefined ? data.dimensions : existing.dimensions) : null,
+          hsnCode: data.hsnCode !== undefined ? data.hsnCode?.trim() || null : existing.hsnCode,
+          gstRate: data.gstRate !== undefined ? Number(data.gstRate) : existing.gstRate,
+          barcode: data.barcode !== undefined ? data.barcode?.trim() || null : existing.barcode,
+          imageUrl: data.imageUrl !== undefined ? data.imageUrl?.trim() || null : existing.imageUrl,
+          sellingPrice: nextType === 'FG' ? (data.sellingPrice !== undefined ? Number(data.sellingPrice) : existing.sellingPrice) : 0,
+          productionUse: data.productionUse !== undefined ? Boolean(data.productionUse) : existing.productionUse,
+          salesAllowed: nextType === 'FG' ? (data.salesAllowed !== undefined ? Boolean(data.salesAllowed) : existing.salesAllowed) : false,
+          productionAllowed: nextType === 'FG' ? (data.productionAllowed !== undefined ? Boolean(data.productionAllowed) : existing.productionAllowed) : false,
+          shelfLifeDays: nextType === 'FG' ? (data.shelfLifeDays !== undefined ? (data.shelfLifeDays ? Number(data.shelfLifeDays) : null) : existing.shelfLifeDays) : null,
+          trackBatch: data.trackBatch !== undefined ? Boolean(data.trackBatch) : existing.trackBatch,
+          trackExpiry: nextType === 'PM' ? false : data.trackExpiry !== undefined ? Boolean(data.trackExpiry) : existing.trackExpiry,
           status: data.status || existing.status
         }
       });
 
-      // Recalculate auto-priced pack variants when base price changes
-      if (data.sellingPrice !== undefined) {
-        const autoVariants = await tx.productVariant.findMany({
-          where: { productId: id, companyId, isCustomPrice: false }
-        });
-        for (const v of autoVariants) {
-          const recalculated = Number(
-            (Number(v.packWeight) * newBasePrice + Number(v.packagingCost || 0)).toFixed(2)
-          );
-          await tx.productVariant.update({
-            where: { id: v.id },
-            data: { sellingPrice: recalculated }
-          });
-        }
-      }
+      await InventorySyncService.ensureItemForProduct(tx, companyId, {
+        productId: updated.id,
+        productCode: updated.productCode,
+        productName: updated.productName,
+        unit: updated.baseUnit,
+        sellingPrice: Number(updated.sellingPrice || 0)
+      });
 
       return updated;
     });
   }
 
+  static async updateProductStatus(id: string, companyId: string, status: string) {
+    const existing = await prisma.product.findUnique({ where: { id } });
+    if (!existing || existing.companyId !== companyId) {
+      throw new Error('Product not found');
+    }
+    return prisma.product.update({ where: { id }, data: { status } });
+  }
+
+  static async deleteProduct(id: string, companyId: string) {
+    const existing = await prisma.product.findUnique({
+      where: { id },
+      include: { _count: { select: { salesOrderItems: true, leadProducts: true } } }
+    });
+    if (!existing || existing.companyId !== companyId) {
+      throw new Error('Product not found');
+    }
+    if (existing._count.salesOrderItems > 0) {
+      throw new Error('Cannot delete this product because it is linked to existing Sales Orders.');
+    }
+
+    await prisma.leadProduct.deleteMany({ where: { productId: id } });
+    await prisma.productRecipeItem.deleteMany({ where: { recipe: { productId: id } } });
+    await prisma.productRecipe.deleteMany({ where: { productId: id } });
+
+    return prisma.product.delete({ where: { id } });
+  }
+
   // ==========================================
-  // 1B. PRODUCT PACK VARIANTS & PACKAGING COST
+  // 3. PACK SIZE / SKU MANAGEMENT (FG ONLY)
   // ==========================================
 
-  private static resolvePackPricing(
-    baseSellingPrice: number,
+  static async getAllSkus(companyId: string, query: { productId?: string; search?: string; status?: string }) {
+    const where: any = {
+      companyId,
+      product: { productType: 'FG' }
+    };
+    if (query.productId && query.productId !== 'ALL') {
+      where.productId = query.productId;
+    }
+    if (query.status === 'ACTIVE') where.isActive = true;
+    else if (query.status === 'INACTIVE') where.isActive = false;
+
+    if (query.search && query.search.trim()) {
+      const s = query.search.trim();
+      where.OR = [
+        { packLabel: { contains: s } },
+        { sku: { contains: s } },
+        { product: { productName: { contains: s } } },
+        { product: { productCode: { contains: s } } }
+      ];
+    }
+
+    const variants = await prisma.productVariant.findMany({
+      where,
+      include: {
+        product: {
+          select: { id: true, productCode: true, productName: true, brand: true, category: true, baseUnit: true }
+        },
+        sellingPriceHistories: {
+          orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
+          take: 5
+        }
+      },
+      orderBy: [{ product: { productName: 'asc' } }, { packWeight: 'asc' }]
+    });
+
+    return variants.map((v) => {
+      const eff = this.resolveEffectivePriceFromHistory(Number(v.sellingPrice), v.sellingPriceHistories);
+      return {
+        id: v.id,
+        companyId: v.companyId,
+        productId: v.productId,
+        productName: v.product.productName,
+        productCode: v.product.productCode,
+        brand: v.product.brand,
+        category: v.product.category,
+        baseUnit: v.product.baseUnit,
+        packLabel: v.packLabel,
+        sku: v.sku,
+        packWeight: Number(v.packWeight),
+        packUnit: v.packUnit,
+        sellingPrice: eff.currentPrice,
+        effectiveFrom: eff.effectiveFrom,
+        isActive: v.isActive,
+        createdAt: v.createdAt,
+        updatedAt: v.updatedAt
+      };
+    });
+  }
+
+  private static resolvePackInput(
     productBaseUnit: string,
     data: {
       packLabel: string;
@@ -422,13 +1014,16 @@ export class ProductService {
       weightValue?: number | string;
       weightUnit?: string;
       packUnit?: string;
-      packagingCost?: number | string;
       sellingPrice?: number | string;
-      isCustomPrice?: boolean;
     }
   ) {
     if (!data.packLabel?.trim()) {
-      const err: any = new Error('Pack label is required (e.g. 200 GM Pouch)');
+      const err: any = new Error('Pack Size label is required (e.g. 200 GM, 500 GM, 1 KG)');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (!data.sku?.trim()) {
+      const err: any = new Error('Unique SKU Code is required (e.g. TUR-200)');
       err.statusCode = 400;
       throw err;
     }
@@ -444,37 +1039,62 @@ export class ProductService {
       throw err;
     }
 
-    const packagingCost = Math.max(0, Number(data.packagingCost || 0));
-    const isCustomPrice = Boolean(data.isCustomPrice);
-    const autoPrice = Number((packWeight * baseSellingPrice + packagingCost).toFixed(2));
-    const sellingPrice =
-      isCustomPrice && data.sellingPrice !== undefined && data.sellingPrice !== ''
-        ? Math.max(0, Number(data.sellingPrice))
-        : autoPrice;
+    if (data.sellingPrice === undefined || data.sellingPrice === '' || Number(data.sellingPrice) < 0) {
+      const err: any = new Error('Selling Price is required and cannot be negative');
+      err.statusCode = 400;
+      throw err;
+    }
 
     return {
       packLabel: data.packLabel.trim(),
-      sku: data.sku?.trim() || null,
+      sku: data.sku.trim().toUpperCase(),
       packWeight: Math.round(packWeight * 10000) / 10000,
       packUnit: (data.packUnit || 'PACK').trim().toUpperCase(),
-      packagingCost,
-      sellingPrice,
-      isCustomPrice
+      packagingCost: 0,
+      sellingPrice: Math.max(0, Number(data.sellingPrice)),
+      isCustomPrice: true
     };
   }
 
-  static async createProductVariant(productId: string, companyId: string, data: any) {
+  static async createProductVariant(productId: string, companyId: string, data: any, userId?: string) {
     const product = await prisma.product.findFirst({ where: { id: productId, companyId } });
     if (!product) throw new Error('Product not found');
+    if (product.productType !== 'FG') {
+      throw new Error('Pack sizes & SKUs can only be configured for Finished Goods (FG) products');
+    }
 
-    const payload = this.resolvePackPricing(Number(product.sellingPrice || 0), product.baseUnit, data);
-    return prisma.productVariant.create({
-      data: {
-        companyId,
-        productId,
-        ...payload,
-        isActive: true
-      }
+    const payload = this.resolvePackInput(product.baseUnit, data);
+
+    const dupSku = await prisma.productVariant.findFirst({
+      where: { companyId, sku: payload.sku }
+    });
+    if (dupSku) {
+      throw new Error(`SKU code "${payload.sku}" already exists. Every pack size must have a unique SKU code.`);
+    }
+
+    return prisma.$transaction(async (tx) => {
+      const variant = await tx.productVariant.create({
+        data: {
+          companyId,
+          productId,
+          ...payload,
+          isActive: data.isActive !== undefined ? Boolean(data.isActive) : true
+        }
+      });
+
+      await tx.sellingPriceHistory.create({
+        data: {
+          companyId,
+          productId,
+          variantId: variant.id,
+          sellingPrice: payload.sellingPrice,
+          effectiveFrom: data.effectiveFrom ? new Date(data.effectiveFrom) : new Date(),
+          notes: 'Initial SKU selling price',
+          createdById: userId || null
+        }
+      });
+
+      return variant;
     });
   }
 
@@ -483,23 +1103,42 @@ export class ProductService {
       prisma.product.findFirst({ where: { id: productId, companyId } }),
       prisma.productVariant.findFirst({ where: { id: variantId, productId, companyId } })
     ]);
-    if (!product || !existing) throw new Error('Pack variant not found');
+    if (!product || !existing) throw new Error('Pack SKU not found');
 
-    const payload = this.resolvePackPricing(Number(product.sellingPrice || 0), product.baseUnit, {
+    const payload = this.resolvePackInput(product.baseUnit, {
       packLabel: data.packLabel ?? existing.packLabel,
-      sku: data.sku !== undefined ? data.sku : existing.sku,
+      sku: data.sku ?? existing.sku,
       packWeight: data.packWeight ?? existing.packWeight,
       weightValue: data.weightValue,
       weightUnit: data.weightUnit,
       packUnit: data.packUnit ?? existing.packUnit,
-      packagingCost: data.packagingCost !== undefined ? data.packagingCost : existing.packagingCost,
-      sellingPrice: data.sellingPrice !== undefined ? data.sellingPrice : existing.sellingPrice,
-      isCustomPrice: data.isCustomPrice !== undefined ? data.isCustomPrice : existing.isCustomPrice
+      sellingPrice: data.sellingPrice !== undefined ? data.sellingPrice : existing.sellingPrice
     });
+
+    const dupSku = await prisma.productVariant.findFirst({
+      where: { companyId, sku: payload.sku, id: { not: variantId } }
+    });
+    if (dupSku) {
+      throw new Error(`SKU code "${payload.sku}" is already used by another pack size.`);
+    }
 
     return prisma.productVariant.update({
       where: { id: variantId },
-      data: payload
+      data: {
+        ...payload,
+        isActive: data.isActive !== undefined ? Boolean(data.isActive) : existing.isActive
+      }
+    });
+  }
+
+  static async toggleVariantStatus(productId: string, variantId: string, companyId: string) {
+    const existing = await prisma.productVariant.findFirst({
+      where: { id: variantId, productId, companyId }
+    });
+    if (!existing) throw new Error('Pack SKU not found');
+    return prisma.productVariant.update({
+      where: { id: variantId },
+      data: { isActive: !existing.isActive }
     });
   }
 
@@ -508,7 +1147,7 @@ export class ProductService {
       where: { id: variantId, productId, companyId },
       include: { _count: { select: { salesOrderItems: true } } }
     });
-    if (!existing) throw new Error('Pack variant not found');
+    if (!existing) throw new Error('Pack SKU not found');
 
     if (existing._count.salesOrderItems > 0) {
       return prisma.productVariant.update({
@@ -519,123 +1158,199 @@ export class ProductService {
     return prisma.productVariant.delete({ where: { id: variantId } });
   }
 
-  static async updateProductStatus(id: string, companyId: string, status: string) {
-    const existing = await prisma.product.findUnique({ where: { id } });
-    if (!existing || existing.companyId !== companyId) {
-      throw new Error('Product not found');
-    }
-
-    return prisma.product.update({
-      where: { id },
-      data: { status }
-    });
-  }
-
-  static async deleteProduct(id: string, companyId: string) {
-    const existing = await prisma.product.findUnique({
-      where: { id },
-      include: {
-        _count: {
-          select: { salesOrderItems: true, leadProducts: true }
-        }
-      }
-    });
-    if (!existing || existing.companyId !== companyId) {
-      throw new Error('Product not found');
-    }
-
-    if (existing._count.salesOrderItems > 0) {
-      throw new Error('Cannot delete this product because it is linked to confirmed Sales Orders.');
-    }
-
-    // Cascade delete linked lead products and recipes
-    await prisma.leadProduct.deleteMany({ where: { productId: id } });
-    await prisma.productRecipeItem.deleteMany({ where: { recipe: { productId: id } } });
-    await prisma.productRecipe.deleteMany({ where: { productId: id } });
-
-    return prisma.product.delete({
-      where: { id }
-    });
-  }
-
   // ==========================================
-  // 2. PRODUCT RECIPE MANAGEMENT
+  // 4. SELLING PRICE MANAGEMENT (FG SKUs ONLY)
   // ==========================================
 
-  static async getProductRecipes(productId: string, companyId?: string) {
-    const where: any = { productId };
-    if (companyId) where.companyId = companyId;
+  static async getSellingPrices(companyId: string, query: { productId?: string; search?: string }) {
+    const where: any = {
+      companyId,
+      product: { productType: 'FG' }
+    };
+    if (query.productId && query.productId !== 'ALL') {
+      where.productId = query.productId;
+    }
+    if (query.search && query.search.trim()) {
+      const s = query.search.trim();
+      where.OR = [
+        { sku: { contains: s } },
+        { packLabel: { contains: s } },
+        { product: { productName: { contains: s } } },
+        { product: { productCode: { contains: s } } }
+      ];
+    }
 
-    return prisma.productRecipe.findMany({
+    const variants = await prisma.productVariant.findMany({
       where,
-      orderBy: { recipeVersion: 'desc' },
       include: {
-        items: {
+        product: {
+          select: { id: true, productCode: true, productName: true, brand: true, baseUnit: true }
+        },
+        sellingPriceHistories: {
+          orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }]
+        }
+      },
+      orderBy: [{ product: { productName: 'asc' } }, { packWeight: 'asc' }]
+    });
+
+    return variants.map((v) => {
+      const eff = this.resolveEffectivePriceFromHistory(Number(v.sellingPrice), v.sellingPriceHistories);
+      return {
+        variantId: v.id,
+        productId: v.productId,
+        productName: v.product.productName,
+        productCode: v.product.productCode,
+        brand: v.product.brand,
+        packLabel: v.packLabel,
+        sku: v.sku || 'N/A',
+        packUnit: v.packUnit,
+        isActive: v.isActive,
+        currentSellingPrice: eff.currentPrice,
+        effectiveFrom: eff.effectiveFrom,
+        history: v.sellingPriceHistories.map((h) => ({
+          id: h.id,
+          sellingPrice: Number(h.sellingPrice),
+          effectiveFrom: h.effectiveFrom,
+          notes: h.notes,
+          createdAt: h.createdAt
+        }))
+      };
+    });
+  }
+
+  static async updateSellingPrice(
+    companyId: string,
+    userId: string,
+    data: { variantId: string; sellingPrice: number | string; effectiveFrom?: string; notes?: string }
+  ) {
+    if (!data.variantId) throw new Error('SKU selection is required');
+    const newPrice = Number(data.sellingPrice);
+    if (isNaN(newPrice) || newPrice < 0) throw new Error('Valid Selling Price is required');
+
+    const variant = await prisma.productVariant.findFirst({
+      where: { id: data.variantId, companyId },
+      include: { product: true }
+    });
+    if (!variant) throw new Error('FG Pack SKU not found');
+    if (variant.product.productType !== 'FG') {
+      throw new Error('Selling prices are only maintained for Finished Goods (FG) SKUs');
+    }
+
+    const effectiveDate = data.effectiveFrom ? new Date(data.effectiveFrom) : new Date();
+
+    return prisma.$transaction(async (tx) => {
+      // Append immutable SellingPriceHistory entry (never deletes or overwrites previous history)
+      const historyEntry = await tx.sellingPriceHistory.create({
+        data: {
+          companyId,
+          productId: variant.productId,
+          variantId: variant.id,
+          sellingPrice: newPrice,
+          effectiveFrom: effectiveDate,
+          notes: data.notes?.trim() || null,
+          createdById: userId
+        }
+      });
+
+      const allHistories = await tx.sellingPriceHistory.findMany({
+        where: { companyId, variantId: variant.id },
+        orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }]
+      });
+
+      const eff = this.resolveEffectivePriceFromHistory(Number(variant.sellingPrice), allHistories);
+      await tx.productVariant.update({
+        where: { id: variant.id },
+        data: { sellingPrice: eff.currentPrice }
+      });
+
+      return {
+        historyEntry,
+        currentSellingPrice: eff.currentPrice,
+        effectiveFrom: eff.effectiveFrom
+      };
+    });
+  }
+
+  // ==========================================
+  // 5. SIMPLIFIED RECIPE / BOM (NO VERSION HISTORY, NO COSTING)
+  // ==========================================
+
+  static async getAllRecipes(companyId: string) {
+    const fgProducts = await prisma.product.findMany({
+      where: { companyId, productType: 'FG' },
+      include: {
+        recipes: {
+          take: 1,
+          orderBy: { updatedAt: 'desc' },
           include: {
-            rawMaterial: {
-              select: {
-                id: true,
-                materialCode: true,
-                name: true,
-                unit: true,
-                category: true,
-                standardCost: true
+            items: {
+              include: {
+                materialProduct: {
+                  select: { id: true, productCode: true, productName: true, productType: true, baseUnit: true }
+                },
+                rawMaterial: {
+                  select: { id: true, materialCode: true, name: true, unit: true }
+                }
               }
             }
           }
         }
-      }
+      },
+      orderBy: { productName: 'asc' }
     });
+
+    return fgProducts.map((p) => ({
+      productId: p.id,
+      productCode: p.productCode,
+      productName: p.productName,
+      brand: p.brand,
+      baseUnit: p.baseUnit,
+      recipe: p.recipes[0] ? this.normalizeRecipeOutput(p.recipes[0]) : null
+    }));
+  }
+
+  static async getProductRecipes(productId: string, companyId?: string) {
+    const active = await this.getActiveRecipe(productId, companyId);
+    return active ? [active] : [];
   }
 
   static async getActiveRecipe(productId: string, companyId?: string) {
     const where: any = { productId };
     if (companyId) where.companyId = companyId;
 
-    const recipes = await prisma.productRecipe.findMany({
+    const recipe = await prisma.productRecipe.findFirst({
       where,
-      orderBy: { recipeVersion: 'desc' },
+      orderBy: { updatedAt: 'desc' },
       include: {
         items: {
           include: {
+            materialProduct: {
+              select: { id: true, productCode: true, productName: true, productType: true, baseUnit: true }
+            },
             rawMaterial: {
-              select: {
-                id: true,
-                materialCode: true,
-                name: true,
-                unit: true,
-                category: true,
-                standardCost: true
-              }
+              select: { id: true, materialCode: true, name: true, unit: true }
             }
           }
         }
       }
     });
 
-    const active = recipes.find((r) => r.status === 'ACTIVE') || recipes[0] || null;
-    return active;
+    return this.normalizeRecipeOutput(recipe);
   }
 
-  /**
-   * Save Recipe:
-   * Supports baseQuantity (default 1.000 KG).
-   * Calculates total quantity with unit conversion.
-   * If modifying an existing ACTIVE recipe, creates a new recipeVersion (v2, v3...) to preserve version history.
-   * If modifying a DRAFT recipe, updates the draft in place.
-   */
   static async saveRecipe(
     productId: string,
     companyId: string,
     userId: string,
     data: {
-      recipeId?: string;
       baseQuantity?: number | string;
       baseUnit?: string;
       status?: 'DRAFT' | 'ACTIVE' | 'INACTIVE';
       remarks?: string;
       items: Array<{
-        rawMaterialId: string;
+        materialProductId?: string;
+        rawMaterialId?: string;
+        materialType?: string;
         quantity: number | string;
         unit?: string;
         remarks?: string;
@@ -644,64 +1359,95 @@ export class ProductService {
   ) {
     const product = await prisma.product.findUnique({
       where: { id: productId },
-      include: {
-        recipes: { orderBy: { recipeVersion: 'desc' } }
-      }
+      include: { recipes: { orderBy: { updatedAt: 'desc' } } }
     });
     if (!product || product.companyId !== companyId) {
       throw new Error('Product not found');
     }
-
+    if (product.productType !== 'FG') {
+      throw new Error('Recipes / BOM can only be created for Finished Goods (FG) products');
+    }
     if (!data.items || data.items.length === 0) {
-      throw new Error('Recipe must contain at least one raw material / ingredient item');
+      throw new Error('Recipe must contain at least one Raw Material (RM) or Packaging Material (PM)');
     }
 
     const baseQuantity = Number(data.baseQuantity || 1.0);
     const baseUnit = (data.baseUnit || product.baseUnit || 'KG').toUpperCase();
     const recipeStatus = data.status || 'ACTIVE';
-
-    // Calculate total quantity with unit normalization
-    let totalQuantity = 0;
-    for (const item of data.items) {
-      totalQuantity += normalizeQuantityUnit(item.quantity, item.unit, baseUnit);
-    }
-
-    totalQuantity = Math.round(totalQuantity * 10000) / 10000;
-
-    if (totalQuantity > baseQuantity + 0.0001) {
-      const err: any = new Error(
-        `Total ingredient quantity (${totalQuantity.toFixed(3)} ${baseUnit}) exceeds the configured finished product base (${baseQuantity.toFixed(3)} ${baseUnit}). Please reduce ingredient quantities or increase the Finished Product Base.`
-      );
-      err.statusCode = 400;
-      throw err;
-    }
-
-    // Single final recipe: No version increments or history needed
-    // Whichever formulation is saved last is the final active recipe
     const existingRecipe = product.recipes[0];
+
+    // Resolve each line item to either unified materialProductId (RM/PM) or legacy rawMaterialId
+    const resolvedItems: Array<{
+      materialProductId: string | null;
+      rawMaterialId: string | null;
+      materialType: string;
+      quantity: number;
+      unit: string;
+      remarks?: string;
+    }> = [];
+
+    for (const item of data.items) {
+      const qty = Number(item.quantity);
+      if (!qty || qty <= 0) continue;
+
+      let matProdId = item.materialProductId || null;
+      let rmId = item.rawMaterialId || null;
+      let matType = (item.materialType || 'RM').toUpperCase();
+
+      if (matProdId) {
+        const matProd = await prisma.product.findFirst({
+          where: { id: matProdId, companyId }
+        });
+        if (!matProd) throw new Error('Selected material not found in Product Master');
+        if (matProd.productType !== 'RM' && matProd.productType !== 'PM') {
+          throw new Error(`Only Raw Materials (RM) or Packaging Materials (PM) can be used in a Recipe (${matProd.productName})`);
+        }
+        matType = matProd.productType;
+      } else if (rmId) {
+        const legacyRm = await prisma.rawMaterial.findFirst({ where: { id: rmId, companyId } });
+        if (legacyRm) {
+          const matchedProd = await prisma.product.findFirst({
+            where: {
+              companyId,
+              productType: 'RM',
+              OR: [{ productCode: legacyRm.materialCode }, { productName: legacyRm.name }]
+            }
+          });
+          if (matchedProd) matProdId = matchedProd.id;
+        }
+      }
+
+      if (!matProdId && !rmId) continue;
+
+      resolvedItems.push({
+        materialProductId: matProdId,
+        rawMaterialId: rmId,
+        materialType: matType,
+        quantity: qty,
+        unit: (item.unit || baseUnit).toUpperCase(),
+        remarks: item.remarks?.trim() || undefined
+      });
+    }
+
+    if (resolvedItems.length === 0) {
+      throw new Error('Please add at least one valid RM or PM item with quantity > 0');
+    }
 
     return prisma.$transaction(async (tx) => {
       let recipeRecord;
-
       if (existingRecipe) {
-        // Update existing recipe in place (single final recipe)
         recipeRecord = await tx.productRecipe.update({
           where: { id: existingRecipe.id },
           data: {
             baseQuantity,
             baseUnit,
             status: recipeStatus,
-            remarks: data.remarks,
-            totalQuantity
+            remarks: data.remarks || null,
+            totalQuantity: resolvedItems.length
           }
         });
-
-        // Delete existing items and recreate
-        await tx.productRecipeItem.deleteMany({
-          where: { recipeId: recipeRecord.id }
-        });
+        await tx.productRecipeItem.deleteMany({ where: { recipeId: recipeRecord.id } });
       } else {
-        // Create initial recipe
         recipeRecord = await tx.productRecipe.create({
           data: {
             companyId,
@@ -710,302 +1456,144 @@ export class ProductService {
             baseQuantity,
             baseUnit,
             status: recipeStatus,
-            remarks: data.remarks,
-            totalQuantity,
+            remarks: data.remarks || null,
+            totalQuantity: resolvedItems.length,
             createdById: userId
           }
         });
       }
 
-      // Create recipe items
-      const itemsToCreate = data.items.map((i) => ({
-        recipeId: recipeRecord.id,
-        rawMaterialId: i.rawMaterialId,
-        quantity: Number(i.quantity),
-        unit: (i.unit || baseUnit).toUpperCase(),
-        remarks: i.remarks
-      }));
-
       await tx.productRecipeItem.createMany({
-        data: itemsToCreate
+        data: resolvedItems.map((ri) => ({
+          recipeId: recipeRecord.id,
+          materialProductId: ri.materialProductId,
+          rawMaterialId: ri.rawMaterialId,
+          materialType: ri.materialType,
+          quantity: ri.quantity,
+          unit: ri.unit,
+          remarks: ri.remarks
+        }))
       });
 
-      // Return full recipe with items and raw material metadata
-      return tx.productRecipe.findUnique({
+      const saved = await tx.productRecipe.findUnique({
         where: { id: recipeRecord.id },
         include: {
           items: {
             include: {
+              materialProduct: {
+                select: { id: true, productCode: true, productName: true, productType: true, baseUnit: true }
+              },
               rawMaterial: {
-                select: {
-                  id: true,
-                  materialCode: true,
-                  name: true,
-                  unit: true,
-                  category: true,
-                  standardCost: true
-                }
+                select: { id: true, materialCode: true, name: true, unit: true }
               }
             }
           }
         }
       });
+
+      return this.normalizeRecipeOutput(saved);
     });
   }
 
   // ==========================================
-  // 3. RAW MATERIAL MASTER (DEDICATED RawMaterial TABLE)
+  // 6. LEGACY RAW MATERIAL COMPATIBILITY HELPERS (NO COSTING)
   // ==========================================
 
   static async getRawMaterials(
     companyId: string,
-    query?: {
-      search?: string;
-      page?: number | string;
-      limit?: number | string;
-      category?: string;
-    }
+    query?: { search?: string; page?: number | string; limit?: number | string; category?: string }
   ) {
-    const search = query?.search;
-    const page = query?.page ? Math.max(1, Number(query.page)) : null;
-    const limit = query?.limit ? Math.max(1, Math.min(100, Number(query.limit))) : null;
+    await this.ensureLegacyDataSynced(companyId);
 
-    const where: any = { companyId, status: 'ACTIVE' };
-
-    if (query?.category && query.category !== 'ALL') {
-      where.category = query.category;
-    }
-
-    if (search && search.trim()) {
+    const where: any = { companyId, productType: { in: ['RM', 'PM'] }, status: 'ACTIVE' };
+    if (query?.category && query.category !== 'ALL') where.category = query.category;
+    if (query?.search?.trim()) {
       where.OR = [
-        { name: { contains: search.trim() } },
-        { materialCode: { contains: search.trim() } }
+        { productName: { contains: query.search.trim() } },
+        { productCode: { contains: query.search.trim() } }
       ];
     }
 
-    const mapRm = (r: any) => ({
-      id: r.id,
-      itemCode: r.materialCode,
-      materialCode: r.materialCode,
-      name: r.name,
-      category: { id: r.category || 'Raw Materials', name: r.category || 'Raw Materials' },
-      categoryName: r.category || 'Raw Materials',
-      unit: r.unit,
-      standardCost: Number(r.standardCost || 0),
-      purchasePrice: Number(r.standardCost || 0),
-      itemType: 'RAW_MATERIAL',
-      status: r.status,
-      isActive: r.status === 'ACTIVE',
-      _count: { recipeItems: r._count?.recipeItems || 0 },
-      createdAt: r.createdAt
+    const materials = await prisma.product.findMany({
+      where,
+      orderBy: { productName: 'asc' },
+      include: { _count: { select: { recipeMaterialItems: true } } }
     });
 
-    if (!page || !limit) {
-      // Direct array for recipe ingredient dropdowns
-      const items = await prisma.rawMaterial.findMany({
-        where,
-        orderBy: { name: 'asc' },
-        include: {
-          _count: { select: { recipeItems: true } }
-        }
-      });
-      return items.map(mapRm);
+    const mapped = materials.map((p) => ({
+      id: p.id,
+      materialProductId: p.id,
+      itemCode: p.productCode,
+      materialCode: p.productCode,
+      name: p.productName,
+      productType: p.productType,
+      category: { id: p.category, name: p.category },
+      categoryName: p.category,
+      unit: p.baseUnit,
+      itemType: p.productType === 'PM' ? 'PACKAGING_MATERIAL' : 'RAW_MATERIAL',
+      status: p.status,
+      isActive: p.status === 'ACTIVE',
+      _count: { recipeItems: p._count?.recipeMaterialItems || 0 },
+      createdAt: p.createdAt
+    }));
+
+    if (!query?.page || !query?.limit) {
+      return mapped;
     }
 
-    const skip = (page - 1) * limit;
-
-    const [total, items, distinctCategories] = await Promise.all([
-      prisma.rawMaterial.count({ where }),
-      prisma.rawMaterial.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: { name: 'asc' },
-        include: {
-          _count: { select: { recipeItems: true } }
-        }
-      }),
-      prisma.rawMaterial.findMany({
-        where: { companyId },
-        distinct: ['category'],
-        select: { category: true }
-      })
-    ]);
-
     return {
-      rawMaterials: items.map(mapRm),
-      pagination: {
-        total,
-        page,
-        limit,
-        totalPages: Math.ceil(total / limit)
-      },
+      rawMaterials: mapped,
+      pagination: { total: mapped.length, page: 1, limit: mapped.length || 10, totalPages: 1 },
       metrics: {
-        totalRawMaterials: total,
-        categories: distinctCategories.map((c) => c.category).filter(Boolean) as string[]
+        totalRawMaterials: mapped.length,
+        categories: Array.from(new Set(mapped.map((m) => m.categoryName).filter(Boolean)))
       }
     };
   }
 
-  static async createRawMaterial(
-    companyId: string,
-    data: {
-      name: string;
-      itemCode?: string;
-      materialCode?: string;
-      categoryId?: string;
-      categoryName?: string;
-      category?: string;
-      unit?: string;
-      standardCost?: number | string;
-    }
-  ) {
-    if (!data.name?.trim()) {
-      throw new Error('Raw Material Name is required');
-    }
-
-    // Check duplicate name within company
-    const existing = await prisma.rawMaterial.findFirst({
-      where: {
-        companyId,
-        name: data.name.trim()
-      }
-    });
-    if (existing) {
-      return {
-        ...existing,
-        itemCode: existing.materialCode,
-        category: { id: existing.category || 'Raw Materials', name: existing.category || 'Raw Materials' }
-      };
-    }
-
-    const code =
-      data.materialCode?.trim() ||
-      data.itemCode?.trim() ||
-      (await generateDocumentNumber(companyId, 'ITEM_RAW', 'RM'));
-
-    const category = data.category?.trim() || data.categoryName?.trim() || 'Raw Materials';
-
-    const created = await prisma.$transaction(async (tx) => {
-      const rm = await tx.rawMaterial.create({
-        data: {
-          companyId,
-          materialCode: code,
-          name: data.name.trim(),
-          category,
-          unit: (data.unit || 'KG').toUpperCase(),
-          standardCost: data.standardCost ? Number(data.standardCost) : 0,
-          status: 'ACTIVE'
-        }
-      });
-
-      await InventorySyncService.ensureItemForRawMaterial(tx, companyId, {
-        rawMaterialId: rm.id,
-        materialCode: rm.materialCode,
-        name: rm.name,
-        unit: rm.unit,
-        standardCost: Number(rm.standardCost || 0),
-        category
-      });
-
-      return rm;
+  static async createRawMaterial(companyId: string, data: any) {
+    const created = await this.createProduct(companyId, '', {
+      productName: data.name,
+      productCode: data.materialCode || data.itemCode,
+      productType: data.productType === 'PM' ? 'PM' : 'RM',
+      category: data.category || data.categoryName || 'Raw Materials',
+      baseUnit: data.unit || 'KG',
+      status: 'ACTIVE'
     });
 
     return {
       ...created,
-      itemCode: created.materialCode,
-      category: { id: created.category || 'Raw Materials', name: created.category || 'Raw Materials' },
+      id: created.id,
+      name: created.productName,
+      itemCode: created.productCode,
+      unit: created.baseUnit,
+      category: { id: created.category, name: created.category },
       isActive: true
     };
   }
 
-  static async updateRawMaterial(
-    id: string,
-    companyId: string,
-    data: {
-      name?: string;
-      unit?: string;
-      standardCost?: number | string;
-      categoryName?: string;
-      category?: string;
-    }
-  ) {
-    const existing = await prisma.rawMaterial.findUnique({ where: { id } });
-    if (!existing || existing.companyId !== companyId) {
-      throw new Error('Raw Material not found');
-    }
-
-    if (data.name && data.name.trim() !== existing.name) {
-      const duplicate = await prisma.rawMaterial.findFirst({
-        where: {
-          companyId,
-          id: { not: id },
-          name: data.name.trim()
-        }
-      });
-      if (duplicate) {
-        throw new Error(`A raw material with name "${data.name.trim()}" already exists`);
-      }
-    }
-
-    const category =
-      data.category?.trim() || data.categoryName?.trim() || existing.category || 'Raw Materials';
-
-    const updated = await prisma.rawMaterial.update({
-      where: { id },
-      data: {
-        name: data.name?.trim() || existing.name,
-        unit: data.unit ? data.unit.trim().toUpperCase() : existing.unit,
-        standardCost:
-          data.standardCost !== undefined ? Number(data.standardCost) : existing.standardCost,
-        category
-      }
+  static async updateRawMaterial(id: string, companyId: string, data: any) {
+    const updated = await this.updateProduct(id, companyId, {
+      productName: data.name,
+      baseUnit: data.unit,
+      category: data.category || data.categoryName
     });
-
-    await InventorySyncService.ensureItemForRawMaterial(prisma, companyId, {
-      rawMaterialId: updated.id,
-      materialCode: updated.materialCode,
-      name: updated.name,
-      unit: updated.unit,
-      standardCost: Number(updated.standardCost || 0),
-      category
-    });
-
     return {
       ...updated,
-      itemCode: updated.materialCode,
-      category: { id: updated.category || 'Raw Materials', name: updated.category || 'Raw Materials' }
+      name: updated.productName,
+      itemCode: updated.productCode,
+      unit: updated.baseUnit,
+      category: { id: updated.category, name: updated.category }
     };
   }
 
   static async deleteRawMaterial(id: string, companyId: string) {
-    const existing = await prisma.rawMaterial.findUnique({
-      where: { id },
-      include: {
-        _count: { select: { recipeItems: true } }
-      }
-    });
-    if (!existing || existing.companyId !== companyId) {
-      throw new Error('Raw Material not found');
+    const rmLegacy = await prisma.rawMaterial.findFirst({ where: { id, companyId } });
+    if (rmLegacy) {
+      await prisma.rawMaterial.update({ where: { id }, data: { status: 'INACTIVE' } });
+      return { action: 'DEACTIVATED', message: 'Material deactivated.' };
     }
-
-    // If used in recipes, soft deactivate to prevent breaking formulations
-    if (existing._count.recipeItems > 0) {
-      await prisma.rawMaterial.update({
-        where: { id },
-        data: { status: 'INACTIVE' }
-      });
-      return {
-        action: 'DEACTIVATED',
-        message: `Raw material is used in ${existing._count.recipeItems} recipe(s). It has been marked inactive instead of permanently deleted.`
-      };
-    }
-
-    await prisma.rawMaterial.delete({ where: { id } });
-    return {
-      action: 'DELETED',
-      message: 'Raw material deleted successfully.'
-    };
+    await this.updateProductStatus(id, companyId, 'INACTIVE');
+    return { action: 'DEACTIVATED', message: 'Material marked inactive.' };
   }
 }
-

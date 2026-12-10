@@ -135,6 +135,12 @@ export class InventorySyncService {
     let unit = params.unit?.trim().toUpperCase() || 'KG';
     let sellingPrice = Number(params.sellingPrice || 0);
     let description: string | null = null;
+    let productType = 'FG';
+    let barcode: string | null = null;
+    let hsnCode: string | null = null;
+    let gstRate = 18;
+    let trackBatch = true;
+    let trackExpiry = false;
 
     if (params.productId) {
       const product = await db.product.findFirst({
@@ -148,12 +154,25 @@ export class InventorySyncService {
           ? Number(params.sellingPrice)
           : Number(product.sellingPrice || 0);
         description = product.description || null;
+        productType = (product.productType || 'FG').toUpperCase();
+        barcode = product.barcode || null;
+        hsnCode = product.hsnCode || null;
+        gstRate = Number(product.gstRate ?? 18);
+        trackBatch = product.trackBatch ?? true;
+        trackExpiry = product.trackExpiry ?? false;
       }
     }
 
     if (!prodCode && !prodName) {
       return null;
     }
+
+    const mappedItemType =
+      productType === 'RM'
+        ? 'RAW_MATERIAL'
+        : productType === 'PM'
+        ? 'PACKAGING_MATERIAL'
+        : 'FINISHED_GOODS';
 
     // Match against existing company items case-insensitively
     const companyItems = await db.item.findMany({
@@ -169,15 +188,39 @@ export class InventorySyncService {
       return false;
     });
 
-    if (matched) return matched;
+    if (matched) {
+      if (
+        params.productId &&
+        (matched.itemType !== mappedItemType || matched.trackBatch !== trackBatch || matched.trackExpiry !== trackExpiry)
+      ) {
+        return db.item.update({
+          where: { id: matched.id },
+          data: {
+            itemType: mappedItemType,
+            trackBatch,
+            trackExpiry,
+            barcode: barcode ?? matched.barcode,
+            hsnCode: hsnCode ?? matched.hsnCode,
+            gstRate
+          }
+        });
+      }
+      return matched;
+    }
 
-    // Ensure a Finished Goods category exists
+    const catMeta =
+      productType === 'RM'
+        ? { code: 'RM', name: 'Raw Materials', desc: 'Auto-created category for raw material items' }
+        : productType === 'PM'
+        ? { code: 'PM', name: 'Packaging Materials', desc: 'Auto-created category for packaging material items' }
+        : { code: 'FG', name: 'Finished Goods', desc: 'Auto-created default category for finished products' };
+
     const category = await this.findOrCreateCategory(
       db,
       companyId,
-      'FG',
-      'Finished Goods',
-      'Auto-created default category for finished products'
+      catMeta.code,
+      catMeta.name,
+      catMeta.desc
     );
 
     const fallbackCode = (prodCode || `SKU-${Date.now().toString().slice(-6)}`).toUpperCase().trim();
@@ -189,15 +232,19 @@ export class InventorySyncService {
         itemCode: fallbackCode,
         name: finalName,
         description,
-        itemType: 'FINISHED_GOODS',
+        itemType: mappedItemType,
         categoryId: category.id,
         unit,
+        hsnCode,
+        gstRate,
+        barcode,
         sellingPrice,
         purchasePrice: 0,
         standardCost: 0,
         minStockLevel: 0,
         reorderPoint: 0,
-        trackBatch: true,
+        trackBatch,
+        trackExpiry,
         isActive: true
       }
     });
@@ -215,7 +262,8 @@ export class InventorySyncService {
     const batches = await db.stockBatch.findMany({
       where,
       include: {
-        warehouse: { select: { id: true, name: true, code: true } }
+        warehouse: { select: { id: true, name: true, code: true } },
+        variant: { select: { id: true, packLabel: true, sku: true, packUnit: true, packWeight: true } }
       },
       orderBy: { createdAt: 'asc' }
     });

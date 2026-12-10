@@ -426,11 +426,16 @@ export class OrderService {
           pendingBaseQty,
           shortfallQty,
           isStockSufficient: pendingBaseQty === 0 || allocatedQty + availableStock >= pendingBaseQty,
-          batches: (stockStats?.batches || []).map((b) => ({
+          batches: (stockStats?.batches || []).map((b: any) => ({
             id: b.id,
             batchNumber: b.batchNumber,
             warehouseId: b.warehouseId,
             warehouseName: b.warehouse?.name || 'Warehouse',
+            variantId: b.variantId || null,
+            packLabel: b.variant?.packLabel || null,
+            sku: b.variant?.sku || null,
+            manufacturingDate: b.manufacturingDate,
+            expiryDate: b.expiryDate,
             quantity: Number(b.quantity),
             allocatedQuantity: Number(b.allocatedQuantity),
             availableQuantity: Math.max(0, Number(b.quantity) - Number(b.allocatedQuantity)),
@@ -570,6 +575,9 @@ export class OrderService {
         const productRec = item.productId
           ? await tx.product.findFirst({ where: { id: item.productId, companyId } })
           : null;
+        if (productRec && (productRec.productType !== 'FG' || !productRec.salesAllowed)) {
+          throw new Error(`"${productRec.productName}" is not a sellable Finished Goods (FG) product.`);
+        }
         const variantRec = item.variantId
           ? await tx.productVariant.findFirst({ where: { id: item.variantId, companyId } })
           : null;
@@ -857,6 +865,9 @@ export class OrderService {
           const productRec = item.productId
             ? await tx.product.findFirst({ where: { id: item.productId, companyId } })
             : null;
+          if (productRec && (productRec.productType !== 'FG' || !productRec.salesAllowed)) {
+            throw new Error(`"${productRec.productName}" is not a sellable Finished Goods (FG) product.`);
+          }
           const variantRec = item.variantId
             ? await tx.productVariant.findFirst({ where: { id: item.variantId, companyId } })
             : null;

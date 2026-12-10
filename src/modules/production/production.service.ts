@@ -1,7 +1,318 @@
 import { prisma } from '../../config/db';
 import { generateDocumentNumber } from '../../services/documentSequence.service';
+import { InventorySyncService } from '../../services/inventorySync.service';
+import { computeBaseQuantity, normalizeQuantityUnit } from '../../utils/unitConversion';
 
 export class ProductionService {
+  // ==========================================
+  // DIRECT PRODUCTION ENTRY (FG + SKU + BATCH + MFG/EXPIRY + RECIPE RM/PM CONSUMPTION)
+  // ==========================================
+
+  static async getNextBatchNumber(companyId: string) {
+    const [entryCount, batchCount] = await Promise.all([
+      prisma.productionEntry.count({ where: { companyId } }),
+      prisma.stockBatch.count({ where: { companyId, batchNumber: { startsWith: 'BAT-' } } })
+    ]);
+    const nextNum = Math.max(entryCount, batchCount) + 1;
+    let candidate = `BAT-${String(nextNum).padStart(3, '0')}`;
+    let safety = 0;
+    while (safety < 50) {
+      const exists = await prisma.stockBatch.findFirst({
+        where: { companyId, batchNumber: candidate }
+      });
+      if (!exists) return candidate;
+      safety += 1;
+      candidate = `BAT-${String(nextNum + safety).padStart(3, '0')}`;
+    }
+    return `BAT-${Date.now().toString().slice(-5)}`;
+  }
+
+  static async getProductionEntries(companyId: string) {
+    const entries = await prisma.productionEntry.findMany({
+      where: { companyId },
+      include: {
+        product: { select: { id: true, productCode: true, productName: true, brand: true, baseUnit: true } },
+        variant: { select: { id: true, packLabel: true, sku: true, packUnit: true, packWeight: true } },
+        warehouse: { select: { id: true, name: true, code: true } }
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+
+    return entries.map((e) => ({
+      ...e,
+      actualQuantity: Number(e.actualQuantity),
+      wastageQuantity: Number(e.wastageQuantity || 0),
+      rejectionQuantity: Number(e.rejectionQuantity || 0)
+    }));
+  }
+
+  static async createDirectProductionEntry(
+    companyId: string,
+    userId: string,
+    data: {
+      productId: string;
+      variantId?: string;
+      warehouseId: string;
+      batchNumber?: string;
+      manufacturingDate?: string;
+      expiryDate?: string;
+      quantity: number | string;
+      unit?: string;
+      operatorName?: string;
+      notes?: string;
+    }
+  ) {
+    const prodQty = Number(data.quantity);
+    if (!data.productId) throw new Error('Finished Goods product is required');
+    if (!data.warehouseId) throw new Error('Warehouse is required');
+    if (!prodQty || prodQty <= 0) throw new Error('Production quantity must be greater than 0');
+
+    const product = await prisma.product.findFirst({
+      where: { id: data.productId, companyId },
+      include: {
+        variants: true,
+        recipes: {
+          orderBy: { updatedAt: 'desc' },
+          take: 1,
+          include: {
+            items: {
+              include: {
+                materialProduct: true,
+                rawMaterial: true
+              }
+            }
+          }
+        }
+      }
+    });
+
+    if (!product) throw new Error('Finished Goods product not found');
+    if (product.productType !== 'FG') {
+      throw new Error('Production entry can only be recorded for Finished Goods (FG) products');
+    }
+    if (!product.productionAllowed) {
+      throw new Error(`Production is disabled for "${product.productName}"`);
+    }
+
+    const variant = data.variantId
+      ? product.variants.find((v) => v.id === data.variantId)
+      : null;
+    if (data.variantId && !variant) {
+      throw new Error('Selected Pack Size / SKU does not belong to this product');
+    }
+
+    const entryUnit = (data.unit || variant?.packUnit || product.baseUnit || 'KG').toUpperCase();
+    const baseOutputQty = computeBaseQuantity({
+      quantity: prodQty,
+      unit: entryUnit,
+      baseUnit: product.baseUnit,
+      variantPackWeight: variant?.packWeight
+    });
+
+    const batchNumber =
+      data.batchNumber?.trim().toUpperCase() || (await this.getNextBatchNumber(companyId));
+
+    const mfgDate = data.manufacturingDate ? new Date(data.manufacturingDate) : new Date();
+    let expDate: Date | null = data.expiryDate ? new Date(data.expiryDate) : null;
+    if (!expDate && product.shelfLifeDays && product.shelfLifeDays > 0) {
+      expDate = new Date(mfgDate.getTime() + product.shelfLifeDays * 86400000);
+    }
+
+    return prisma.$transaction(async (tx) => {
+      const warehouse = await tx.warehouse.findFirst({
+        where: { id: data.warehouseId, companyId }
+      });
+      if (!warehouse) throw new Error('Selected warehouse not found');
+
+      // 1. Consume RM & PM stock batches according to current Recipe / BOM (if configured)
+      const activeRecipe = product.recipes[0];
+      if (activeRecipe && activeRecipe.items.length > 0) {
+        const multiplier = baseOutputQty / (Number(activeRecipe.baseQuantity) || 1);
+
+        for (const ri of activeRecipe.items) {
+          let matItem: any = null;
+          let matName = 'Material';
+
+          if (ri.materialProduct) {
+            matName = ri.materialProduct.productName;
+            matItem = await InventorySyncService.ensureItemForProduct(tx, companyId, {
+              productId: ri.materialProduct.id,
+              productCode: ri.materialProduct.productCode,
+              productName: ri.materialProduct.productName,
+              unit: ri.materialProduct.baseUnit
+            });
+          } else if (ri.rawMaterial) {
+            matName = ri.rawMaterial.name;
+            matItem = await InventorySyncService.ensureItemForRawMaterial(tx, companyId, {
+              rawMaterialId: ri.rawMaterial.id,
+              materialCode: ri.rawMaterial.materialCode,
+              name: ri.rawMaterial.name,
+              unit: ri.rawMaterial.unit
+            });
+          }
+
+          if (!matItem) continue;
+
+          const neededQty =
+            Math.round(normalizeQuantityUnit(ri.quantity, ri.unit, matItem.unit) * multiplier * 10000) / 10000;
+          if (neededQty <= 0) continue;
+
+          const allMatBatches = await tx.stockBatch.findMany({
+            where: { companyId, itemId: matItem.id, isDepleted: false, quantity: { gt: 0 } },
+            orderBy: { createdAt: 'asc' }
+          });
+
+          const sortedBatches = [
+            ...allMatBatches.filter((b) => b.warehouseId === data.warehouseId),
+            ...allMatBatches.filter((b) => b.warehouseId !== data.warehouseId)
+          ];
+
+          const avail = sortedBatches.reduce((s, b) => s + Number(b.quantity || 0), 0);
+          if (avail + 0.0001 < neededQty) {
+            throw new Error(
+              `Insufficient stock of "${matName}" (${ri.materialType || 'RM'}): Required ${neededQty.toFixed(3)} ${matItem.unit}, Available ${avail.toFixed(3)} ${matItem.unit}.`
+            );
+          }
+
+          let left = neededQty;
+          for (const b of sortedBatches) {
+            if (left <= 0.0001) break;
+            const bQty = Number(b.quantity || 0);
+            if (bQty <= 0) continue;
+            const take = Math.min(bQty, left);
+            const newQty = Math.max(0, bQty - take);
+            const relAlloc = Math.min(Number(b.allocatedQuantity || 0), take);
+
+            await tx.stockBatch.update({
+              where: { id: b.id },
+              data: {
+                quantity: newQty,
+                allocatedQuantity: Math.max(0, Number(b.allocatedQuantity || 0) - relAlloc),
+                isDepleted: newQty <= 0.0001
+              }
+            });
+
+            await tx.stockTransaction.create({
+              data: {
+                companyId,
+                itemId: matItem.id,
+                warehouseId: b.warehouseId,
+                batchId: b.id,
+                transactionType: 'PRODUCTION_CONSUMPTION',
+                referenceType: 'PRODUCTION_ENTRY',
+                referenceId: batchNumber,
+                quantity: -take,
+                balanceAfter: newQty,
+                unitCost: 0,
+                totalCost: 0,
+                notes: `Consumed for ${prodQty} ${entryUnit} of ${product.productName}${variant ? ` (${variant.packLabel})` : ''} [Batch ${batchNumber}]`,
+                createdBy: userId
+              }
+            });
+
+            left -= take;
+          }
+        }
+      }
+
+      // 2. Ensure Finished Goods Inventory Item & Create Batch-wise FG Stock
+      const fgItem = await InventorySyncService.ensureItemForProduct(tx, companyId, {
+        productId: product.id,
+        productCode: product.productCode,
+        productName: product.productName,
+        unit: product.baseUnit,
+        sellingPrice: Number(variant?.sellingPrice ?? product.sellingPrice ?? 0)
+      });
+      if (!fgItem) throw new Error('Unable to resolve Inventory item for Finished Goods product');
+
+      const existingBatch = await tx.stockBatch.findUnique({
+        where: {
+          companyId_itemId_warehouseId_batchNumber: {
+            companyId,
+            itemId: fgItem.id,
+            warehouseId: data.warehouseId,
+            batchNumber
+          }
+        }
+      });
+      if (existingBatch) {
+        throw new Error(
+          `Batch "${batchNumber}" already exists in ${warehouse.name}. Every production entry must create a separate batch number.`
+        );
+      }
+
+      const fgBatch = await tx.stockBatch.create({
+        data: {
+          companyId,
+          itemId: fgItem.id,
+          warehouseId: data.warehouseId,
+          variantId: variant?.id || null,
+          batchNumber,
+          quantity: baseOutputQty,
+          costPerUnit: 0,
+          manufacturingDate: mfgDate,
+          expiryDate: expDate,
+          isDepleted: false
+        }
+      });
+
+      const entry = await tx.productionEntry.create({
+        data: {
+          companyId,
+          productId: product.id,
+          variantId: variant?.id || null,
+          warehouseId: data.warehouseId,
+          batchNumber,
+          actualQuantity: prodQty,
+          unit: entryUnit,
+          manufacturingDate: mfgDate,
+          expiryDate: expDate,
+          startTime: mfgDate,
+          endTime: new Date(),
+          operatorName: data.operatorName?.trim() || null,
+          notes: data.notes?.trim() || null,
+          createdById: userId
+        },
+        include: {
+          product: { select: { id: true, productCode: true, productName: true, baseUnit: true } },
+          variant: { select: { id: true, packLabel: true, sku: true, packUnit: true, packWeight: true } },
+          warehouse: { select: { id: true, name: true, code: true } }
+        }
+      });
+
+      const activeBatches = await tx.stockBatch.findMany({
+        where: { itemId: fgItem.id, isDepleted: false }
+      });
+      const balanceAfter = activeBatches.reduce((sum, b) => sum + Number(b.quantity), 0);
+
+      await tx.stockTransaction.create({
+        data: {
+          companyId,
+          itemId: fgItem.id,
+          warehouseId: data.warehouseId,
+          batchId: fgBatch.id,
+          transactionType: 'PRODUCTION_RECEIPT',
+          referenceType: 'PRODUCTION_ENTRY',
+          referenceId: entry.id,
+          quantity: baseOutputQty,
+          balanceAfter,
+          unitCost: 0,
+          totalCost: 0,
+          notes: `Production Entry Batch ${batchNumber} (${prodQty} ${entryUnit}${variant ? ` / ${variant.packLabel}` : ''})`,
+          createdBy: userId
+        }
+      });
+
+      return {
+        entry,
+        batch: fgBatch,
+        batchNumber,
+        addedBaseQuantity: baseOutputQty,
+        baseUnit: product.baseUnit
+      };
+    });
+  }
+
   // ==========================================
   // BILL OF MATERIALS (BOM)
   // ==========================================
@@ -246,7 +557,6 @@ export class ProductionService {
 
   // ==========================================
   // PRODUCTION COMPLETION & FINISHED GOODS RECEIPT
-  // RULE: ADDS FINISHED GOODS STOCK BATCH AFTER QC!
   // ==========================================
   static async completeProduction(companyId: string, userId: string, data: any) {
     return prisma.$transaction(async (tx) => {
@@ -260,57 +570,33 @@ export class ProductionService {
       const actualQty = Number(data.actualQuantity);
       const wastageQty = Number(data.wastageQuantity || 0);
       const rejectionQty = Number(data.rejectionQuantity || 0);
-      const batchNumber = data.batchNumber || `BATCH-FG-${Date.now().toString().slice(-6)}`;
+      const batchNumber = data.batchNumber || `BAT-${Date.now().toString().slice(-6)}`;
+      const mfgDate = data.manufacturingDate ? new Date(data.manufacturingDate) : new Date();
+      const expDate = data.expiryDate ? new Date(data.expiryDate) : null;
 
       // 1. Record Production Entry
       await tx.productionEntry.create({
         data: {
+          companyId,
           productionOrderId: order.id,
+          warehouseId: order.warehouseId,
           batchNumber,
           actualQuantity: actualQty,
+          unit: order.finishedItem.unit || 'KG',
+          manufacturingDate: mfgDate,
+          expiryDate: expDate,
           wastageQuantity: wastageQty,
           rejectionQuantity: rejectionQty,
-          startTime: data.startTime ? new Date(data.startTime) : new Date(),
+          startTime: data.startTime ? new Date(data.startTime) : mfgDate,
           endTime: data.endTime ? new Date(data.endTime) : new Date(),
           operatorName: data.operatorName,
           machineNumber: data.machineNumber,
-          notes: data.notes
+          notes: data.notes,
+          createdById: userId
         }
       });
 
-      // 2. Record Production Costing
-      const rawCost = Number(data.rawMaterialCost || Number(order.finishedItem.standardCost) * actualQty);
-      const packingCost = Number(data.packingCost || 0);
-      const labourCost = Number(data.labourCost || 0);
-      const powerCost = Number(data.powerCost || 0);
-      const overheadCost = Number(data.overheadCost || 0);
-      const totalCost = rawCost + packingCost + labourCost + powerCost + overheadCost;
-      const costPerUnit = actualQty > 0 ? totalCost / actualQty : 0;
-
-      await tx.productionCost.upsert({
-        where: { productionOrderId: order.id },
-        update: {
-          rawMaterialCost: rawCost,
-          packingMaterialCost: packingCost,
-          labourCost,
-          powerCost,
-          overheadCost,
-          totalProductionCost: totalCost,
-          costPerUnit
-        },
-        create: {
-          productionOrderId: order.id,
-          rawMaterialCost: rawCost,
-          packingMaterialCost: packingCost,
-          labourCost,
-          powerCost,
-          overheadCost,
-          totalProductionCost: totalCost,
-          costPerUnit
-        }
-      });
-
-      // 3. Increment Finished Goods Inventory
+      // 2. Increment Finished Goods Inventory
       const fgBatch = await tx.stockBatch.create({
         data: {
           companyId,
@@ -318,13 +604,13 @@ export class ProductionService {
           warehouseId: order.warehouseId,
           batchNumber,
           quantity: actualQty,
-          costPerUnit,
-          manufacturingDate: new Date(),
-          expiryDate: data.expiryDate ? new Date(data.expiryDate) : null
+          costPerUnit: 0,
+          manufacturingDate: mfgDate,
+          expiryDate: expDate
         }
       });
 
-      // 4. Post to Stock Transaction Ledger
+      // 3. Post to Stock Transaction Ledger
       const currentBatches = await tx.stockBatch.findMany({
         where: { itemId: order.finishedItemId, isDepleted: false }
       });
@@ -341,14 +627,14 @@ export class ProductionService {
           referenceId: order.id,
           quantity: actualQty,
           balanceAfter,
-          unitCost: costPerUnit,
-          totalCost,
+          unitCost: 0,
+          totalCost: 0,
           notes: `Finished goods receipt from Prod Order: ${order.orderNumber} - Batch: ${batchNumber}`,
           createdBy: userId
         }
       });
 
-      // 5. Update Production Order status to COMPLETED
+      // 4. Update Production Order status to COMPLETED
       const completedOrder = await tx.productionOrder.update({
         where: { id: order.id },
         data: {
@@ -362,8 +648,7 @@ export class ProductionService {
       return {
         order: completedOrder,
         batchNumber,
-        receivedQuantity: actualQty,
-        costPerUnit
+        receivedQuantity: actualQty
       };
     });
   }

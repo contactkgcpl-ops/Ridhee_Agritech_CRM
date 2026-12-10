@@ -116,7 +116,11 @@ export class InventoryService {
         category: { select: { id: true, name: true, code: true } },
         batches: {
           where: { isDepleted: false },
-          include: { warehouse: { select: { id: true, name: true, code: true } } }
+          include: {
+            warehouse: { select: { id: true, name: true, code: true } },
+            variant: { select: { id: true, packLabel: true, sku: true, packUnit: true, packWeight: true } }
+          },
+          orderBy: { createdAt: 'asc' }
         },
         poItems: { select: { quantity: true } },
         grnItems: { select: { acceptedQuantity: true, receivedQuantity: true, unitRate: true } },
@@ -164,6 +168,13 @@ export class InventoryService {
         itemCode: item.itemCode,
         category: item.category?.name || 'General',
         categoryId: item.categoryId,
+        itemType: item.itemType,
+        productType:
+          item.itemType === 'RAW_MATERIAL'
+            ? 'RM'
+            : item.itemType === 'PACKAGING_MATERIAL'
+            ? 'PM'
+            : 'FG',
         unit: item.unit || 'NOS',
         openingStock: 0,
         totalPurchasedQuantity,
@@ -176,7 +187,23 @@ export class InventoryService {
         currentStockValue,
         minStockLevel,
         stockStatus,
-        batchesCount: item.batches.length
+        batchesCount: item.batches.length,
+        batches: (item.batches || []).map((b: any) => ({
+          id: b.id,
+          batchNumber: b.batchNumber,
+          warehouseId: b.warehouseId,
+          warehouseName: b.warehouse?.name || 'Warehouse',
+          variantId: b.variantId || null,
+          packLabel: b.variant?.packLabel || null,
+          sku: b.variant?.sku || null,
+          packWeight: b.variant?.packWeight ? Number(b.variant.packWeight) : null,
+          packUnit: b.variant?.packUnit || null,
+          quantity: Number(b.quantity),
+          allocatedQuantity: Number(b.allocatedQuantity || 0),
+          availableQuantity: Math.max(0, Number(b.quantity) - Number(b.allocatedQuantity || 0)),
+          manufacturingDate: b.manufacturingDate,
+          expiryDate: b.expiryDate
+        }))
       };
     });
 
@@ -489,7 +516,7 @@ export class InventoryService {
           });
         } else {
           // 2a. Deduct as much Finished Ready Stock as available FIFO
-          const batches = await tx.stockBatch.findMany({
+          const allItemBatches = await tx.stockBatch.findMany({
             where: {
               companyId,
               itemId: resolvedItemId,
@@ -499,6 +526,14 @@ export class InventoryService {
             },
             orderBy: { createdAt: 'asc' }
           });
+
+          const batches = soItem?.variantId
+            ? [
+                ...allItemBatches.filter((b) => b.variantId === soItem.variantId),
+                ...allItemBatches.filter((b) => !b.variantId),
+                ...allItemBatches.filter((b) => b.variantId && b.variantId !== soItem.variantId)
+              ]
+            : allItemBatches;
 
           const totalWarehouseStock = batches.reduce((s, b) => s + Number(b.quantity || 0), 0);
           const takeFromFinished = Math.min(totalWarehouseStock, stockDeductQty);
@@ -553,8 +588,15 @@ export class InventoryService {
                   where: { id: productId, companyId },
                   include: {
                     recipes: {
-                      include: { items: { include: { rawMaterial: true } } },
-                      orderBy: { recipeVersion: 'desc' }
+                      include: {
+                        items: {
+                          include: {
+                            materialProduct: true,
+                            rawMaterial: true
+                          }
+                        }
+                      },
+                      orderBy: { updatedAt: 'desc' }
                     }
                   }
                 })
@@ -562,8 +604,15 @@ export class InventoryService {
                   where: { companyId, productName: itemName },
                   include: {
                     recipes: {
-                      include: { items: { include: { rawMaterial: true } } },
-                      orderBy: { recipeVersion: 'desc' }
+                      include: {
+                        items: {
+                          include: {
+                            materialProduct: true,
+                            rawMaterial: true
+                          }
+                        }
+                      },
+                      orderBy: { updatedAt: 'desc' }
                     }
                   }
                 });
@@ -574,32 +623,41 @@ export class InventoryService {
 
             if (!recipe || recipe.items.length === 0) {
               throw new Error(
-                `Insufficient ready stock for "${itemName}" in ${warehouse.name} (Available: ${totalWarehouseStock} ${baseUnit}, Requested: ${stockDeductQty} ${baseUnit} [${dispatchQty} ${lineUnit}]). Receive GRN or adjust stock first.`
+                `Insufficient ready stock for "${itemName}" in ${warehouse.name} (Available: ${totalWarehouseStock} ${baseUnit}, Requested: ${stockDeductQty} ${baseUnit} [${dispatchQty} ${lineUnit}]). Record Production Entry or adjust stock first.`
               );
             }
 
             const multiplier = remainingToProduce / (Number(recipe.baseQuantity) || 1);
 
             for (const ri of recipe.items) {
-              if (!ri.rawMaterial) continue;
-              const rawItem = await InventorySyncService.ensureItemForRawMaterial(tx, companyId, {
-                rawMaterialId: ri.rawMaterial.id,
-                materialCode: ri.rawMaterial.materialCode,
-                name: ri.rawMaterial.name,
-                unit: ri.rawMaterial.unit,
-                standardCost: Number(ri.rawMaterial.standardCost || 0),
-                category: ri.rawMaterial.category
-              });
-              if (!rawItem) continue;
+              let matItem: any = null;
+              if (ri.materialProduct) {
+                matItem = await InventorySyncService.ensureItemForProduct(tx, companyId, {
+                  productId: ri.materialProduct.id,
+                  productCode: ri.materialProduct.productCode,
+                  productName: ri.materialProduct.productName,
+                  unit: ri.materialProduct.baseUnit
+                });
+              } else if (ri.rawMaterial) {
+                matItem = await InventorySyncService.ensureItemForRawMaterial(tx, companyId, {
+                  rawMaterialId: ri.rawMaterial.id,
+                  materialCode: ri.rawMaterial.materialCode,
+                  name: ri.rawMaterial.name,
+                  unit: ri.rawMaterial.unit,
+                  standardCost: 0,
+                  category: ri.rawMaterial.category
+                });
+              }
+              if (!matItem) continue;
 
               const neededRawQty =
-                Math.round(normalizeQuantityUnit(ri.quantity, ri.unit, rawItem.unit) * multiplier * 10000) / 10000;
+                Math.round(normalizeQuantityUnit(ri.quantity, ri.unit, matItem.unit) * multiplier * 10000) / 10000;
               if (neededRawQty <= 0) continue;
 
               const allRmBatches = await tx.stockBatch.findMany({
                 where: {
                   companyId,
-                  itemId: rawItem.id,
+                  itemId: matItem.id,
                   isDepleted: false,
                   quantity: { gt: 0 }
                 },
@@ -615,7 +673,7 @@ export class InventoryService {
               const availRmStock = sortedRmBatches.reduce((s, b) => s + Number(b.quantity || 0), 0);
               if (availRmStock + 0.0001 < neededRawQty) {
                 throw new Error(
-                  `Insufficient ready stock (${totalWarehouseStock} ${baseUnit}) & raw material "${rawItem.name}" for remaining ${remainingToProduce} ${baseUnit}: Need ${neededRawQty.toFixed(3)} ${rawItem.unit}, Available ${availRmStock.toFixed(3)} ${rawItem.unit}. Purchase / receive GRN first.`
+                  `Insufficient ready stock (${totalWarehouseStock} ${baseUnit}) & material "${matItem.name}" for remaining ${remainingToProduce} ${baseUnit}: Need ${neededRawQty.toFixed(3)} ${matItem.unit}, Available ${availRmStock.toFixed(3)} ${matItem.unit}. Purchase / receive GRN first.`
                 );
               }
 
@@ -638,9 +696,9 @@ export class InventoryService {
                   }
                 });
 
-                const rmCost = Number(rmBatch.costPerUnit || rawItem.purchasePrice || 0);
+                const rmCost = Number(rmBatch.costPerUnit || matItem.purchasePrice || 0);
                 ledgerEntriesToCreate.push({
-                  itemId: rawItem.id,
+                  itemId: matItem.id,
                   warehouseId: rmBatch.warehouseId,
                   batchId: rmBatch.id,
                   transactionType: 'PRODUCTION_CONSUMPTION',
