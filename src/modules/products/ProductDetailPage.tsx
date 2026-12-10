@@ -117,17 +117,6 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
     setVarError(null);
   };
 
-  const applyPackPreset = (label: string, wVal: string, wUnit: string, pUnit: string) => {
-    setEditingVariantId(null);
-    setVarPackLabel(label);
-    setVarWeightValue(wVal);
-    setVarWeightUnit(wUnit);
-    setVarPackUnit(pUnit);
-    setVarIsCustomPrice(false);
-    setVarError(null);
-    setIsVariantFormOpen(true);
-  };
-
   const startEditVariant = (v: ProductVariant) => {
     setEditingVariantId(v.id);
     setVarPackLabel(v.packLabel);
@@ -543,56 +532,16 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-slate-500 mr-1">Quick Add:</span>
-                {bUnit === 'KG' ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => applyPackPreset('200 GM Pouch', '200', 'GM', 'PACK')}
-                      className="px-2.5 py-1 text-[11px] font-semibold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md transition-colors"
-                    >
-                      + 200 GM
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => applyPackPreset('250 GM Pouch', '250', 'GM', 'PACK')}
-                      className="px-2.5 py-1 text-[11px] font-semibold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md transition-colors"
-                    >
-                      + 250 GM
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => applyPackPreset('500 GM Pouch', '500', 'GM', 'PACK')}
-                      className="px-2.5 py-1 text-[11px] font-semibold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md transition-colors"
-                    >
-                      + 500 GM
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => applyPackPreset('1 KG Pack', '1', 'KG', 'PACK')}
-                      className="px-2.5 py-1 text-[11px] font-semibold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md transition-colors"
-                    >
-                      + 1 KG
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => applyPackPreset('2.5 KG (2500 GM) Bag', '2500', 'GM', 'PACK')}
-                      className="px-2.5 py-1 text-[11px] font-semibold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md transition-colors"
-                    >
-                      + 2500 GM
-                    </button>
-                  </>
-                ) : null}
                 <button
                   type="button"
                   onClick={() => {
                     resetVariantForm();
                     setIsVariantFormOpen(true);
                   }}
-                  className="inline-flex items-center space-x-1 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors ml-1"
+                  className="inline-flex items-center space-x-1 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Custom Pack</span>
+                  <span>Add Pack Size</span>
                 </button>
               </div>
             </div>
@@ -798,7 +747,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({ productId,
                   {(!product.variants || product.variants.length === 0) ? (
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-slate-400">
-                        No pack sizes configured yet. Customers can still order in loose <strong>{bUnit}</strong>, or click <strong>+ 200 GM / + 250 GM / + 2500 GM</strong> above to add retail packets with packaging charges.
+                        No pack sizes configured yet. Customers can still order in loose <strong>{bUnit}</strong>, or click <strong>+ Add Pack Size</strong> above to add retail packets with packaging charges.
                       </td>
                     </tr>
                   ) : (
