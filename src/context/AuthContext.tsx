@@ -53,11 +53,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setUser(res.data.data);
             localStorage.setItem('erp_user', JSON.stringify(res.data.data));
           }
-        } catch (err) {
-          localStorage.removeItem('erp_token');
-          localStorage.removeItem('erp_user');
-          setUser(null);
-          setToken(null);
+        } catch (err: any) {
+          const status = err?.response?.status;
+          // Only clear session if the backend explicitly rejected the token (401/403),
+          // not on transient network/5xx errors during dev server restarts.
+          if (status === 401 || status === 403) {
+            localStorage.removeItem('erp_token');
+            localStorage.removeItem('erp_user');
+            setUser(null);
+            setToken(null);
+          }
         }
       }
       setIsLoading(false);
