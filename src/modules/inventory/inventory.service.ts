@@ -249,7 +249,7 @@ export class InventoryService {
         }
       },
       orderBy: { grnDate: 'desc' },
-      take: query?.limit || 50
+      take: Number(query?.limit) || 50
     });
 
     return grns.map((grn: any) => ({
@@ -308,7 +308,7 @@ export class InventoryService {
         }
       },
       orderBy: { dispatchDate: 'desc' },
-      take: query?.limit || 50
+      take: Number(query?.limit) || 50
     });
 
     return dispatches.map((dsp) => {
